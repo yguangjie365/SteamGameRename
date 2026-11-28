@@ -2590,6 +2590,55 @@ class GamedbDownloadTests(unittest.TestCase):
         remote.unlink(missing_ok=True)
         local.unlink(missing_ok=True)
 
+    def test_download_falls_back_to_mirror(self):
+        """直连 raw.githubusercontent.com 超时后应尝试镜像并用成功源。"""
+        import httpx
+
+        import gamedb as gamedbmod
+        from gamedb import GAMEDB_DOWNLOAD_URL
+
+        good = Path(__import__("tempfile").gettempdir()) / "gamedb-ok.db"
+        good.write_bytes(Path(FIXTURE_CONFIG / "gamedb.db").read_bytes())
+        calls: list[str] = []
+
+        def fake_get(url, **kwargs):
+            calls.append(url)
+            if url == GAMEDB_DOWNLOAD_URL:
+                raise httpx.ReadTimeout("simulated CN network timeout")
+            resp = mock.Mock()
+            resp.raise_for_status = lambda: None
+            resp.content = good.read_bytes()
+            return resp
+
+        target = Path(__import__("tempfile").gettempdir()) / "gamedb-fb.db"
+        target.unlink(missing_ok=True)
+        with mock.patch.object(gamedbmod.httpx, "get", side_effect=fake_get):
+            stats = gamedbmod.download_and_merge(target)
+        self.assertEqual(calls[0], GAMEDB_DOWNLOAD_URL, "直连必须第一个尝试")
+        self.assertTrue(calls[1].startswith("https://ghfast.top/"), calls[1])
+        self.assertEqual(stats["total"], 5)
+        self.assertTrue(target.exists())
+
+    def test_download_all_sources_fail_reports_each(self):
+        """全部候选源失败时逐源列出原因，便于诊断哪个镜像挂了。"""
+        import httpx
+
+        import gamedb as gamedbmod
+        from gamedb import GAMEDB_DOWNLOAD_URL
+
+        def fake_get(url, **kwargs):
+            raise httpx.ConnectError(f"cannot reach {url}")
+
+        target = Path(__import__("tempfile").gettempdir()) / "gamedb-none.db"
+        target.unlink(missing_ok=True)
+        with mock.patch.object(gamedbmod.httpx, "get", side_effect=fake_get):
+            with self.assertRaises(ValueError) as ctx:
+                gamedbmod.download_and_merge(target)
+        msg = str(ctx.exception)
+        self.assertIn("直连与镜像均失败", msg)
+        self.assertEqual(msg.count("→"), 5, "应逐源列出 5 个失败原因")
+        self.assertFalse(target.exists())
+
     def test_download_rejects_non_gamedb_payload(self):
         """下载内容不是有效的 gamedb（无 games 表）必须拒绝并清理临时文件。"""
         import gamedb as gamedbmod

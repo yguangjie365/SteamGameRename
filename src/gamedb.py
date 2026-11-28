@@ -15,11 +15,33 @@ import httpx
 from backup import atomic_write
 
 GAMEDB_FILENAME = "gamedb.db"
-# 维护者把 gamedb.db 放在主仓库分发；可用环境变量覆盖。
+# 更新源（维护者仓库 SteamGameDB 的 main 分支）；可用环境变量覆盖。
 GAMEDB_DOWNLOAD_URL = os.environ.get(
     "STEAM_CN_GAMEDB_URL",
-    "https://raw.githubusercontent.com/yguangjie365/SteamGameRename/main/src/defaults/gamedb.db",
+    "https://raw.githubusercontent.com/yguangjie365/SteamGameDB/main/GameDB.db",
 )
+# 国内直连 raw.githubusercontent.com 常超时：直连失败后依次尝试公共加速
+# 镜像（与社区词库下载同一套模式，§31）。
+_GAMEDB_MIRROR_TEMPLATES = (
+    "https://ghfast.top/{url}",
+    "https://gh.llkk.cc/{url}",
+    "https://ghproxy.net/{url}",
+    "https://cdn.jsdelivr.net/gh/yguangjie365/SteamGameDB@main/GameDB.db",
+)
+
+
+def _candidate_urls(url: str) -> list[str]:
+    """默认源启用镜像回退；显式自定义 URL 不回退（单源语义）。"""
+    if url != GAMEDB_DOWNLOAD_URL:
+        return [url]
+    custom = os.environ.get("STEAM_CN_GAMEDB_MIRRORS", "").strip()
+    templates = (
+        tuple(t.strip() for t in custom.split(",") if t.strip())
+        or _GAMEDB_MIRROR_TEMPLATES
+    )
+    return [url] + [
+        t.format(url=url) if "{url}" in t else t for t in templates
+    ]
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
     appid   INTEGER PRIMARY KEY,
@@ -102,19 +124,35 @@ def download_and_merge(
       - 新 AppID → 插入
       - name 字段 → 以远端为准（Steam 数据会更新）
       - name_cn → 本地为空则取远端；本地非空保留人工编辑
-    返回 {"inserted": N, "name_updated": N, "name_cn_filled": N, "total": N}。
+    下载按候选源循环（直连 → 镜像），网络失败与内容校验失败都会换下一个
+    源；全部失败抛 ValueError 并逐源列出原因。
+    返回 {"inserted": N, "total": N}。
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     download = dest.with_suffix(".download")
-    response = httpx.get(
-        url, timeout=timeout, follow_redirects=True,
-        headers={"User-Agent": "steam-cn-renamer/1.0 (+local tool)"},
-    )
-    response.raise_for_status()
-    download.write_bytes(response.content)
-    if not _looks_like_gamedb(download):
-        download.unlink(missing_ok=True)
-        raise ValueError("下载的 gamedb.db 校验失败（不是有效的游戏信息库）")
+    errors: list[str] = []
+    payload: bytes | None = None
+    for candidate in _candidate_urls(url):
+        try:
+            response = httpx.get(
+                candidate, timeout=timeout, follow_redirects=True,
+                headers={"User-Agent": "steam-cn-renamer/1.0 (+local tool)"},
+            )
+            response.raise_for_status()
+            payload = response.content
+        except httpx.HTTPError as exc:
+            errors.append(f"{candidate} → {type(exc).__name__}")
+            continue
+        download.write_bytes(payload)
+        if _looks_like_gamedb(download):
+            break
+        # 内容校验失败与连接失败一样：换下一个源
+        errors.append(f"{candidate} → 内容校验失败")
+        payload = None
+    if payload is None:
+        raise ValueError(
+            "无法下载 gamedb.db（直连与镜像均失败）：\n" + "\n".join(errors)
+        )
 
     stats = {"inserted": 0, "total": 0}
     if dest.exists():
