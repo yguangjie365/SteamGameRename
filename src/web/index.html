@@ -984,8 +984,7 @@ function rowHtml(d, index){
   const adopted = d.approved && !d.custom_name && d.desired_name === d.base_name;
   const sourceTitle = [
     d.source ? '来源：' + (SOURCE_LABEL[d.source] || d.source) : '',
-    d.note,
-    warn ? warnTitle : ''
+    d.note
   ].filter(Boolean).join('\n');
   const origTitle = (d.steam_original_name && d.steam_original_name !== d.original_name)
     ? '最初英文名：' + d.steam_original_name + '\nSteam 当前名：' + d.original_name
