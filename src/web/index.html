@@ -1091,6 +1091,18 @@ function markSearched(id){
   if (tr) tr.classList.add('searched');
   renderLastSearch();
 }
+function setPage(n){
+  const pages = Math.max(1, Math.ceil(view.length / size));
+  const target = Math.min(Math.max(n, 0), pages - 1);
+  if (target === page) return;
+  page = target;
+  render();
+}
+function firstPage(){ setPage(0); }
+function prev(){ setPage(page - 1); }
+function next(){ setPage(page + 1); }
+function lastPage(){ setPage(Math.ceil(view.length / size) - 1); }
+
 function renderLastSearch(){
   const el = $('lastSearch');
   const d = searchedId ? find(searchedId) : null;
