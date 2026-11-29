@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import tempfile
 from pathlib import Path
 
 import httpx
@@ -75,7 +76,10 @@ def connect_readonly(path: str | Path) -> sqlite3.Connection:
             f"游戏信息库 {p} 缺失。请重新安装程序，"
             "或通过「词库更新」重新获取（下载地址可用 STEAM_CN_GAMEDB_URL 覆盖）。"
         )
-    conn = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=10)
+    # 用 Path.as_uri() 做 URL 编码：路径含 % / # / 空格时，直接拼接
+    # as_posix() 会被 SQLite 当 URI 转义序列解析，导致打不开真实文件。
+    uri = p.resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=10)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -145,74 +149,82 @@ def download_and_merge(
     返回 {"inserted": N, "total": N}。
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
-    download = dest.with_suffix(".download")
-    download.unlink(missing_ok=True)  # 上次失败的残留
-    errors: list[str] = []
-    payload: bytes | None = None
-    for candidate in _candidate_urls(url):
-        try:
-            response = httpx.get(
-                candidate, timeout=timeout, follow_redirects=True,
-                headers={"User-Agent": "steam-cn-renamer/1.0 (+local tool)"},
-            )
-            response.raise_for_status()
-            payload = response.content
-        except httpx.HTTPError as exc:
-            errors.append(f"{candidate} → {type(exc).__name__}")
-            continue
-        download.write_bytes(payload)
-        if _looks_like_gamedb(download):
-            break
-        # 内容校验失败与连接失败一样：换下一个源
-        errors.append(f"{candidate} → 内容校验失败")
-        payload = None
-    if payload is None:
-        raise ValueError(
-            "无法下载 gamedb.db（直连与镜像均失败）：\n" + "\n".join(errors)
-        )
-
-    stats = {"inserted": 0, "total": 0}
-    if dest.exists():
-        # 旧库留一份带时间戳的副本，合并出问题可手动回退
-        stamp = dest.stat().st_mtime_ns
-        backup = dest.with_suffix(f".pre-update-{stamp}.bak")
-        try:
-            backup.write_bytes(dest.read_bytes())
-        except OSError as exc:
-            raise ValueError(f"无法备份现有 gamedb.db：{exc}") from exc
-
-    conn = sqlite3.connect(str(dest))
+    # 唯一临时文件：Web 任务锁只管本进程，CLI 与 Web 并发更新时不能共用
+    # 同一个 .download，否则后启动者会删掉前者正在写入/ATTACH 的文件。
+    fd, temp_name = tempfile.mkstemp(
+        dir=str(dest.parent), prefix=dest.name + ".", suffix=".download"
+    )
+    os.close(fd)
+    download = Path(temp_name)
     try:
-        conn.execute(_SCHEMA)
-        before = conn.execute("SELECT COUNT(*) FROM games").fetchone()[0]
-        conn.execute("ATTACH DATABASE ? AS remote", (str(download),))
-        with conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO main.games(appid, name, name_cn, type) "
-                "SELECT appid, name, name_cn, type FROM remote.games"
+        errors: list[str] = []
+        payload: bytes | None = None
+        for candidate in _candidate_urls(url):
+            try:
+                response = httpx.get(
+                    candidate, timeout=timeout, follow_redirects=True,
+                    headers={"User-Agent": "steam-cn-renamer/1.0 (+local tool)"},
+                )
+                response.raise_for_status()
+                payload = response.content
+            except httpx.HTTPError as exc:
+                errors.append(f"{candidate} → {type(exc).__name__}")
+                continue
+            download.write_bytes(payload)
+            if _looks_like_gamedb(download):
+                break
+            # 内容校验失败与连接失败一样：换下一个源
+            errors.append(f"{candidate} → 内容校验失败")
+            payload = None
+        if payload is None:
+            raise ValueError(
+                "无法下载 gamedb.db（直连与镜像均失败）：\n" + "\n".join(errors)
             )
-            # ATTACH 场景下子查询里的本地表必须用 main. 显式限定：不带限定时
-            # games 会优先解析为子查询自己的 remote.games，导致恒真条件把
-            # 全库字段覆盖成第一行的值（测试抓到过）。
-            conn.execute(
-                "UPDATE main.games SET name = "
-                "(SELECT r.name FROM remote.games r WHERE r.appid = main.games.appid) "
-                "WHERE appid IN (SELECT appid FROM remote.games)"
-            )
-            conn.execute(
-                "UPDATE main.games SET name_cn = "
-                "(SELECT r.name_cn FROM remote.games r WHERE r.appid = main.games.appid) "
-                "WHERE name_cn = '' "
-                "AND appid IN (SELECT appid FROM remote.games WHERE name_cn != '')"
-            )
-        after = conn.execute("SELECT COUNT(*) FROM games").fetchone()[0]
-        stats["inserted"] = after - before
-        stats["total"] = after
-    finally:
+
+        stats = {"inserted": 0, "total": 0}
+        if dest.exists():
+            # 旧库留一份带时间戳的副本，合并出问题可手动回退
+            stamp = dest.stat().st_mtime_ns
+            backup = dest.with_suffix(f".pre-update-{stamp}.bak")
+            try:
+                backup.write_bytes(dest.read_bytes())
+            except OSError as exc:
+                raise ValueError(f"无法备份现有 gamedb.db：{exc}") from exc
+
+        conn = sqlite3.connect(str(dest))
         try:
-            conn.execute("DETACH DATABASE remote")
-        except sqlite3.Error:
-            pass
-        conn.close()
-    download.unlink(missing_ok=True)
-    return stats
+            conn.execute(_SCHEMA)
+            before = conn.execute("SELECT COUNT(*) FROM games").fetchone()[0]
+            conn.execute("ATTACH DATABASE ? AS remote", (str(download),))
+            with conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO main.games(appid, name, name_cn, type) "
+                    "SELECT appid, name, name_cn, type FROM remote.games"
+                )
+                # ATTACH 场景下子查询里的本地表必须用 main. 显式限定：不带限定时
+                # games 会优先解析为子查询自己的 remote.games，导致恒真条件把
+                # 全库字段覆盖成第一行的值（测试抓到过）。
+                conn.execute(
+                    "UPDATE main.games SET name = "
+                    "(SELECT r.name FROM remote.games r WHERE r.appid = main.games.appid) "
+                    "WHERE appid IN (SELECT appid FROM remote.games)"
+                )
+                conn.execute(
+                    "UPDATE main.games SET name_cn = "
+                    "(SELECT r.name_cn FROM remote.games r WHERE r.appid = main.games.appid) "
+                    "WHERE name_cn = '' "
+                    "AND appid IN (SELECT appid FROM remote.games WHERE name_cn != '')"
+                )
+            after = conn.execute("SELECT COUNT(*) FROM games").fetchone()[0]
+            stats["inserted"] = after - before
+            stats["total"] = after
+        finally:
+            try:
+                conn.execute("DETACH DATABASE remote")
+            except sqlite3.Error:
+                pass
+            conn.close()
+        return stats
+    finally:
+        # 覆盖全部失败路径：下载失败、内容校验失败、备份失败、ATTACH/SQL 异常。
+        download.unlink(missing_ok=True)

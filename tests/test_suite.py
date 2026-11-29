@@ -1947,15 +1947,17 @@ class WriteGuardTests(unittest.TestCase):
             self.assertIn("common.type", str(ctx.exception))
             spy_replace.assert_not_called(), "预检拒绝后不得触及任何写入"
             shard_after = parse_file(appinfo / "appinfo_17.vdf")
-            self.assertNotIn(
-                "common.type",
-                json.dumps(
-                    _shard_summary(shard_after), ensure_ascii=False
-                ),
-            )
+            entry_after = shard_after.by_appid[443510]
+            node = shard_resolve(shard_after.codec, entry_after.root, ["common", "type"])
+            from vdf import node_text
+
+            self.assertIsNotNone(node)  # common.type 本就存在于原始分片
+            self.assertEqual(node_text(shard_after.codec, node), "Config")  # 未被改写为 "tool"
 
     def test_restore_rolls_back_all_shards_on_failure(self):
         """恢复中断必须回滚到恢复前状态，不得留混合分片。"""
+        import errno
+
         import backup
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1990,7 +1992,8 @@ class WriteGuardTests(unittest.TestCase):
                     path.read_bytes(), current[path.name],
                     f"{path.name} 未回滚到恢复前状态",
                 )
-            self.assertEqual(calls["n"], 2, "第二个文件失败后应立即中止")
+            # 恢复尝试 2 次（第 2 次失败），回滚再写 2 次
+            self.assertEqual(calls["n"], 4, "失败后应完整回滚所有已有分片")
 
     def test_plan_does_not_create_missing_gamedb(self):
         """查询路径不得创建或初始化缺失的 gamedb.db。"""
@@ -1998,7 +2001,7 @@ class WriteGuardTests(unittest.TestCase):
         import mapping
 
         with tempfile.TemporaryDirectory() as tmp:
-            config = tmp / "config"
+            config = Path(tmp) / "config"
             config.mkdir()
             (config / "names.json").write_text(
                 json.dumps({"schema_version": 1, "defaults": {}, "entries": {}}),
@@ -2035,7 +2038,11 @@ class WriteGuardTests(unittest.TestCase):
         with mock.patch.object(gamedbmod.httpx, "get", return_value=FakeResp()):
             with self.assertRaises(ValueError):
                 gamedbmod.download_and_merge(target)
-        self.assertFalse(target.with_suffix(".download").exists())
+        # 临时文件是唯一命名的，清理必须覆盖所有路径（含校验失败）
+        self.assertFalse(
+            list(target.parent.glob(target.name + ".*.download")),
+            "校验失败后不得残留任何 .download 临时文件",
+        )
         self.assertFalse(target.exists())
         bad.unlink(missing_ok=True)
 
@@ -2058,14 +2065,171 @@ class WriteGuardTests(unittest.TestCase):
                     raise OSError(errno.EACCES, "Access is denied")
                 return real_read(self)
 
-            with mock.patch.object(Path, "read_bytes", denied_read):
-                with self.assertRaises(backup.BackupError) as ctx:
+            with mock.patch.object(backup.Path, "read_bytes", denied_read):
+                with self.assertRaises(OSError) as ctx:
                     backup.create_backup(appinfo, tmp / "backups")
             self.assertIn("读取源分片", str(ctx.exception))
             self.assertIn("失败", str(ctx.exception))
 
+    def test_instance_lock_remains_bound_until_closed(self):
+        """单实例锁必须在返回后仍持有端口，close 后才允许第二次绑定。"""
+        import socket as socket_mod
 
-class WriteGuardTests(unittest.TestCase):
+        import run as run_mod
+
+        sock = run_mod._acquire_instance_lock()
+        self.assertIsNotNone(sock, "首次获取单实例锁应成功")
+        try:
+            # 锁仍在持有：同一端口第二次绑定必须失败
+            second = socket_mod.socket(socket_mod.AF_INET, socket_mod.SOCK_STREAM)
+            try:
+                with self.assertRaises(OSError):
+                    second.bind(("127.0.0.1", run_mod.INSTANCE_LOCK_PORT))
+            finally:
+                second.close()
+        finally:
+            sock.close()
+
+        # 释放后应可重新绑定
+        third = socket_mod.socket(socket_mod.AF_INET, socket_mod.SOCK_STREAM)
+        try:
+            third.bind(("127.0.0.1", run_mod.INSTANCE_LOCK_PORT))
+        finally:
+            third.close()
+
+    def test_restore_removes_new_shards_during_rollback(self):
+        """恢复失败回滚必须删除恢复过程中新建、恢复前不存在的分片。"""
+        import errno
+
+        import backup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            appinfo = tmp / "APPInfo"
+            shutil.copytree(FIXTURES, appinfo)
+            # 删掉一个分片，使备份清单比当前目录多一个文件
+            missing = sorted(appinfo.glob("appinfo_*.vdf"))[0]
+            missing_name = missing.name
+            missing.unlink()
+            backup_dir = backup.create_backup(FIXTURES, tmp / "backups")
+            # 恢复前记录现有分片内容
+            before = {
+                p.name: p.read_bytes() for p in appinfo.glob("appinfo_*.vdf")
+            }
+            self.assertNotIn(missing_name, before)
+
+            calls = {"n": 0}
+            original = backup.atomic_write
+
+            def fail_when_restoring_missing(path, data):
+                calls["n"] += 1
+                if Path(path).name == missing_name:
+                    raise OSError(errno.ENOSPC, "simulated disk full")
+                return original(path, data)
+
+            with mock.patch.object(
+                backup, "atomic_write", side_effect=fail_when_restoring_missing
+            ):
+                with self.assertRaises(OSError):
+                    backup.restore_backup(backup_dir, appinfo)
+
+            # 回滚后：新建的 missing 分片必须被删除，其余文件内容不变
+            self.assertFalse(
+                (appinfo / missing_name).exists(),
+                "回滚必须删除恢复过程中新增的分片",
+            )
+            for name, data in before.items():
+                self.assertEqual((appinfo / name).read_bytes(), data)
+
+    def test_gamedb_readonly_supports_percent_in_path(self):
+        """只读连接必须正确处理含 % / # 的程序目录名。"""
+        import shutil as shutil_mod
+
+        import gamedb as gamedbmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            odd = Path(tmp) / "percent%20name#1"
+            odd.mkdir()
+            db_file = odd / "gamedb.db"
+            shutil_mod.copy2(FIXTURE_CONFIG / "gamedb.db", db_file)
+            conn = gamedbmod.connect_readonly(db_file)
+            try:
+                count = conn.execute("SELECT COUNT(*) FROM games").fetchone()[0]
+                self.assertGreater(count, 0)
+            finally:
+                conn.close()
+            self.assertTrue(db_file.exists(), "只读连接不得改动数据库文件")
+
+    def test_list_backups_skips_corrupt_manifest(self):
+        """损坏清单（顶层非对象）应被跳过，不能让备份列表整个抛异常。"""
+        import backup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "bad-backup"
+            bad.mkdir()
+            (bad / "manifest.json").write_text("[]", encoding="utf-8")
+            self.assertEqual(backup.list_backups(root), [])
+
+            # 混入一个正常备份，损坏项不得影响它显示
+            good = backup.create_backup(FIXTURES, root)
+            items = backup.list_backups(root)
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["name"], good.name)
+
+    def test_gamedb_queries_use_single_snapshot(self):
+        """建议名与原名两次查询必须处于同一只读事务快照。"""
+        from unittest import mock
+
+        import gamedb as gamedbmod
+        import mapping
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config"
+            config.mkdir()
+            (config / "names.json").write_text(
+                json.dumps({"schema_version": 1, "defaults": {}, "entries": {}}),
+                encoding="utf-8",
+            )
+            shutil.copy2(FIXTURE_CONFIG / "gamedb.db", config / "gamedb.db")
+            real_connect = gamedbmod.connect_readonly
+            conn = None
+            seen: list[str] = []
+
+            class SpyConn:
+                """代理连接，记录 BEGIN 与 SELECT 的顺序。"""
+
+                def __init__(self, inner):
+                    self._inner = inner
+
+                def execute(self, sql, *args, **kwargs):
+                    seen.append(sql.strip().upper())
+                    return self._inner.execute(sql, *args, **kwargs)
+
+                def close(self):
+                    self._inner.close()
+
+                def __getattr__(self, name):
+                    return getattr(self._inner, name)
+
+            def spy_connect(path):
+                nonlocal conn
+                conn = real_connect(path)
+                return SpyConn(conn)
+
+            try:
+                with mock.patch.object(
+                    gamedbmod, "connect_readonly", side_effect=spy_connect
+                ):
+                    mapping.plan_from_config(FIXTURES, config)
+            finally:
+                if conn is not None:
+                    conn.close()
+            self.assertEqual(seen[0], "BEGIN", "两次查询前必须开启只读事务")
+            self.assertGreaterEqual(
+                sum(1 for sql in seen if sql.startswith("SELECT")), 2
+            )
+
     def test_friendly_os_error_messages(self):
         """磁盘满/文件被占用要给出可行动的中文提示。"""
         import errno

@@ -946,8 +946,7 @@ function updateStats(animate){
     '显示 <b>' + view.length + '</b> / <b>' + rows.length + '</b> 条' +
     (type ? ' · ' + esc(LABELS[type] || type) + ' <b>' + scope.length + '</b>' : '') +
     ' · 已批准 <b>' + scope.filter(d => d.approved).length + '</b>' +
-    ' · 已生效 <b>' + applied + '</b>' +
-    ' · 已批准 <b>' + scope.filter(d => d.approved).length + '</b>';
+    ' · 已生效 <b>' + applied + '</b>';
 }
 function renderTabs(){
   document.querySelectorAll('.stab').forEach(b => {
@@ -1040,7 +1039,7 @@ function renderRows(){
   const start = page * size;
   const slice = view.slice(start, start + size);
   if (!slice.length) {
-    tbody.innerHTML = '<tr><td colspan="6"><div class="empty">' +
+    tbody.innerHTML = '<tr><td colspan="7"><div class="empty">' +
       '<div class="glyph">∅</div><p>没有符合条件的记录</p>' +
       '<button class="pbtn" type="button" onclick="clearFilters()">清除筛选</button></div></td></tr>';
     return;
@@ -1286,13 +1285,13 @@ function renderSkeleton(){
   $('rows').className = '';
   $('rows').setAttribute('aria-busy', 'true');
   $('rows').innerHTML = Array.from({length:8}, () =>
-    '<tr class="skel-row">' + Array.from({length:6}, () => '<td><span class="skel"></span></td>').join('') + '</tr>'
+    '<tr class="skel-row">' + Array.from({length:7}, () => '<td><span class="skel"></span></td>').join('') + '</tr>'
   ).join('');
   $('summary').textContent = '正在读取 appinfo 分片…';
 }
 function showLoadError(msg){
   $('rows').setAttribute('aria-busy', 'false');
-  $('rows').innerHTML = '<tr><td colspan="6"><div class="empty err">' +
+  $('rows').innerHTML = '<tr><td colspan="7"><div class="empty err">' +
     '<div class="glyph">!</div><p>' + esc(msg) + '</p>' +
     '<button class="pbtn" type="button" onclick="load()">重试</button></div></td></tr>';
   $('summary').textContent = '载入失败';

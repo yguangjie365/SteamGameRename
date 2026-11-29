@@ -265,6 +265,7 @@ def restore_backup(
 
     with tempfile.TemporaryDirectory(prefix="restore-rollback-") as rollback:
         current = sorted(target_dir.glob("appinfo_*.vdf"))
+        original_names = {path.name for path in current}
         for path in current:
             shutil.copy2(path, Path(rollback) / path.name)
         try:
@@ -274,6 +275,11 @@ def restore_backup(
                 )
         except BaseException as original:
             try:
+                # 先删除恢复过程中新建、恢复前不存在的分片，再还原原有内容。
+                # 否则备份比当前目录多文件时，回滚会留下多余分片。
+                for path in target_dir.glob("appinfo_*.vdf"):
+                    if path.name not in original_names:
+                        path.unlink()
                 for saved in Path(rollback).glob("appinfo_*.vdf"):
                     atomic_write(target_dir / saved.name, saved.read_bytes())
             except Exception as rollback_error:
@@ -295,19 +301,16 @@ def list_backups(backup_root: str | Path) -> list[dict]:
         manifest_path = folder / "manifest.json"
         if not folder.is_dir() or not manifest_path.exists():
             continue
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        files = manifest.get("files", {})
-        # 与恢复路径用同一套校验：坏清单（路径穿越/类型错）不能让列表接口
-        # 读到备份目录之外的文件，也不能让整个 API 抛异常。
+        # 先校验再访问：manifest 顶层可能是 [] / null / 字符串，此时 .get()
+        # 会抛 AttributeError，让 /api/backups 整个 500。
         try:
             manifest = _validate_manifest_structure(
                 json.loads(manifest_path.read_text(encoding="utf-8")), folder
             )
-        except (OSError, ValueError, TypeError, KeyError, BackupError):
+        except (OSError, ValueError, TypeError, KeyError, BackupError,
+                json.JSONDecodeError):
             continue
+        files = manifest.get("files", {})
         size = sum(
             (folder / name).stat().st_size
             for name in files

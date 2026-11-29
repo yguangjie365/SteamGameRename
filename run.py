@@ -210,13 +210,16 @@ def find_running(preferred: int, settings: dict) -> int | None:
 
 
 def _acquire_instance_lock() -> "object | None":
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        try:
-            sock.bind(("127.0.0.1", INSTANCE_LOCK_PORT))
-            sock.listen(1)
-        except OSError:
-            return None
+    # 不能用 with：socket 的 __exit__ 会关闭 fd，return 后端口立即释放，
+    # 锁形同虚设。由调用方 main() 持有 socket 并在退出时 close。
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", INSTANCE_LOCK_PORT))
+        sock.listen(1)
         return sock
+    except OSError:
+        sock.close()
+        return None
 
 
 # ------------------------------------------------------------------- main

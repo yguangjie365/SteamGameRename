@@ -517,10 +517,13 @@ def plan_from_config(
     if appids:
         gconn = gamedbmod.connect_readonly(gamedbmod.gamedb_path(folder))
         try:
+            # 显式只读事务：两次查询必须看到同一个 SQLite 快照，否则后台
+            # 词库更新在两次 SELECT 之间提交时，建议名/原名会来自不同版本。
+            gconn.execute("BEGIN")
             community = gamedbmod.query_name_cn(gconn, appids)
             originals = gamedbmod.query_names(gconn, appids)
         finally:
-            gconn.close()
+            gconn.close()  # 未 COMMIT 的只读事务随连接关闭自动回滚
         return build_plan(
             appinfo_dir,
             load_names(folder / "names.json"),
