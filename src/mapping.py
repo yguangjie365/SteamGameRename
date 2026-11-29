@@ -18,7 +18,7 @@ from backup import atomic_write
 # game_names 的共享 CSV/学习沉淀机制随之废弃（开发者说明 §32）。
 from pinyin import sortas_for
 from shard import AppEntry, Shard, ShardError, app_names, parse_file, target_path
-from vdf import CJK, find_string, get_node, node_text, resolve, spacing_warning
+from vdf import CJK, find_string, get_node, node_text, resolve
 
 TYPE_LABELS = {
     "game": "游戏",
@@ -104,8 +104,6 @@ class PlanEntry:
     type_raw: str = ""
     applied: bool = False
     in_file: bool = False
-    # 只读派生提示，不写回台账、不参与审批与写入判定
-    warnings: list[str] = field(default_factory=list)
     # 可选的库排序键（common.sortas 拼音首字母）；为空表示不写入该字段
     sortas: str = ""
 
@@ -129,7 +127,6 @@ class PlanEntry:
             "note": self.note,
             "applied": self.applied,
             "in_file": self.in_file,
-            "warnings": list(self.warnings),
             "sortas": self.sortas,
         }
 
@@ -505,12 +502,6 @@ def build_plan(
             item.sortas = sortas_for(item.desired_name)
         else:
             item.sortas = ""
-
-    # 只检查最终目标名：原名是 Steam 官方数据，不该被我们的规则评判。
-    # 这是派生提示，赋值（而非追加）保证重复构建不会累积。
-    for item in plan:
-        warning = spacing_warning(item.desired_name)
-        item.warnings = [warning] if warning else []
 
     return plan
 

@@ -790,64 +790,6 @@ class GuiApiTests(unittest.TestCase):
         self.assertFalse(self._thread.is_alive(), "server did not stop after /api/shutdown")
 
 
-class SpacingWarningTests(unittest.TestCase):
-    """汉字数字间距提示：只警告，不改字、不拦截写入、不改变计划口径。"""
-
-    def test_detects_adjacent_cjk_and_ascii_digit(self):
-        from vdf import spacing_warning
-
-        cases = {
-            "合金弹头3": True,
-            "拳皇97": True,
-            "3代目": True,
-            "合金弹头 3": False,
-            "007": False,
-            "合金弹头": False,
-            "Metal Gear 4": False,
-            "合金弹头Ⅲ": False,   # 罗马数字不是 ASCII 数字
-            "": False,
-        }
-        for name, expected in cases.items():
-            with self.subTest(name=name):
-                self.assertEqual(bool(spacing_warning(name)), expected)
-
-    def test_warning_never_mutates_input(self):
-        from vdf import spacing_warning
-
-        name = "合金弹头3"
-        warning = spacing_warning(name)
-        self.assertIsNotNone(warning)
-        self.assertEqual(name, "合金弹头3")
-        self.assertIn("半角空格", warning)
-        self.assertIn("不自动修改", warning)
-
-    def test_plan_attaches_warning_without_changing_desired_name(self):
-        from mapping import plan_from_config
-
-        plan = plan_from_config(FIXTURES, FIXTURE_CONFIG)
-        flagged = next(p for p in plan if p.appid == 651430)
-        # 台账原文是紧邻写法；警告不得把它改成「铁拳 7 …」
-        self.assertEqual(flagged.desired_name, "铁拳7 - 太鼓达人包")
-        self.assertEqual(len(flagged.warnings), 1)
-        self.assertEqual(flagged.to_dict()["warnings"], flagged.warnings)
-        clean = next(p for p in plan if p.appid == 443510)
-        self.assertEqual(clean.warnings, [])
-
-    def test_warning_is_additive_to_snapshot(self):
-        row = {"appid": 1, "status": "approved", "desired_name": "合金弹头3"}
-        flagged = dict(row, warnings=["提示"])
-        self.assertEqual(snapshot_from_rows([row]), snapshot_from_rows([flagged]))
-
-    def test_frontend_rule_matches_backend(self):
-        from vdf import _CJK_DIGIT_ADJACENT
-
-        page = (ROOT / "src" / "web" / "index.html").read_text(encoding="utf-8")
-        self.assertIn(
-            _CJK_DIGIT_ADJACENT.pattern, page,
-            "前端正则与后端检测规则不一致，警告会误报或漏报",
-        )
-
-
 def snapshot_from_rows(rows: list[dict]) -> dict:
     """Compact fingerprint of a plan: row count, status mix and content digest."""
     lines = []

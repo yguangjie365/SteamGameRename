@@ -201,30 +201,6 @@ def validate_name(text: str) -> str:
 # 汉字（扩展A + 基本区 + 兼容表意文字）
 CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 
-# 汉字与 ASCII 数字紧邻的边界
-_CJK_DIGIT_ADJACENT = re.compile(
-    r"[\u3400-\u9fff\uf900-\ufaff][0-9]|[0-9][\u3400-\u9fff\uf900-\ufaff]"
-)
-
-
-def spacing_warning(text: str) -> str | None:
-    """汉字与数字紧邻时给出排版建议；纯提示，不修改也不拒绝名称。
-
-    依据 W3C《中文排版需求》：汉字与数字之间宜留不多于 1/4 汉字宽的间隔；
-    纯文本环境（游戏名即属此类）以一个半角空格近似。只用于提醒，
-    官方译名等紧贴写法可能刻意为之，因此不参与任何自动改写。
-    """
-    if not isinstance(text, str) or not text:
-        return None
-    match = _CJK_DIGIT_ADJACENT.search(text)
-    if match is None:
-        return None
-    return (
-        "汉字与数字紧邻，建议加一个半角空格"
-        "（如「合金弹头 3」）；仅提示，不自动修改"
-    )
-
-
 def set_node_text(node: Node, text: str) -> bool:
     """Replace a string node value. Returns True if bytes changed."""
     if node.type != TYPE_STRING:
