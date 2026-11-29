@@ -1896,7 +1896,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("运行中", guard.last_result)
 
     def test_write_lock_is_shared_with_web_layer(self):
-        """M-1 回归：启动器创建的锁必须同时交给 SteamGuard 与 run_gui。
+        """启动器创建的写锁必须同时交给 SteamGuard 与 run_gui。
 
         v0.8.0 回退浏览器模式时丢掉了 §15.1 的锁共享，守护补写与
         「应用写入」曾各自持一把锁并发写分片。
@@ -1917,7 +1917,7 @@ class LauncherTests(unittest.TestCase):
 
 class WriteGuardTests(unittest.TestCase):
     def test_apply_rejects_non_whitelisted_target(self):
-        """P0 回归：底层 apply_changes 必须独立拒绝非白名单目标（不变量 2）。"""
+        """底层 apply_changes 必须独立拒绝非白名单目标（写入白名单守卫）。"""
         import errno
 
         import backup
@@ -1955,7 +1955,7 @@ class WriteGuardTests(unittest.TestCase):
             )
 
     def test_restore_rolls_back_all_shards_on_failure(self):
-        """P0 回归：恢复中断必须回滚到恢复前状态，不得留混合分片。"""
+        """恢复中断必须回滚到恢复前状态，不得留混合分片。"""
         import backup
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1993,7 +1993,7 @@ class WriteGuardTests(unittest.TestCase):
             self.assertEqual(calls["n"], 2, "第二个文件失败后应立即中止")
 
     def test_plan_does_not_create_missing_gamedb(self):
-        """P0 回归：查询路径不得创建/初始化缺失的 gamedb.db（不变量 7）。"""
+        """查询路径不得创建或初始化缺失的 gamedb.db。"""
         import gamedb as gamedbmod
         import mapping
 
@@ -2016,7 +2016,7 @@ class WriteGuardTests(unittest.TestCase):
             self.assertTrue(plan)
 
     def test_download_cleans_invalid_temp_file(self):
-        """P1 回归：全部镜像校验失败后 .download 临时文件应被清理。"""
+        """全部镜像校验失败后 .download 临时文件应被清理。"""
         import httpx
 
         import gamedb as gamedbmod
@@ -2040,7 +2040,7 @@ class WriteGuardTests(unittest.TestCase):
         bad.unlink(missing_ok=True)
 
     def test_backup_read_permission_error_is_friendly(self):
-        """P1 回归：读取源分片失败要给出可行动的中文提示。"""
+        """读取源分片失败要给出可行动的中文提示。"""
         import errno
         from unittest import mock
 
@@ -2067,7 +2067,7 @@ class WriteGuardTests(unittest.TestCase):
 
 class WriteGuardTests(unittest.TestCase):
     def test_friendly_os_error_messages(self):
-        """外部审查采纳项：磁盘满/文件被占用要给出可行动的中文提示。"""
+        """磁盘满/文件被占用要给出可行动的中文提示。"""
         import errno
 
         import backup

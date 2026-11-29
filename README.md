@@ -30,7 +30,7 @@ Steam 官方只对部分游戏提供简体中文名，大量独立游戏、老�
 - 浏览器界面：系统默认浏览器打开，Steam 退出后自动补写
 - 双主题界面（浅色 / 深色，记住偏好）、表格列排序、快捷键（Ctrl+S 保存、/ 搜索、Esc 关弹窗）
 - 行内 AI 搜索：🔍 在 Bing / Google 的 AI 模式里提问「Steam 游戏《原名》（AppID N） 的简体中文名称是什么？」，按官方中文名 → 国内游戏网站公认社区译名 → 均无 的三级取值链查询并注明译名性质，带 AppID 避免同名混淆（防止 AI 编造）
-- 建议名称只来自社区词库：有词条就显示库里的中文名，没有就留空；官方本地化、共享 CSV、中文原名和用户自定义名都不进入建议列
+- 建议名称只来自游戏信息库 gamedb.db 的 name_cn：有就显示、没有就留空；官方本地化、中文原名和用户自定义名都不进入建议列
 
 **工程细节**
 
@@ -86,13 +86,17 @@ run.py             程序入口：本地服务 + 浏览器 + Steam 退出后自�
 steam_locator.py    Steam 安装目录探测（参数/环境变量/注册表/常见路径/全盘扫描）
 src/
   vdf.py            二进制 VDF 编解码
-  shard.py          appinfo 分片读写与校验
+  shard.py          appinfo 分片读写、校验与写入白名单
   mapping.py        名称映射与计划生成
-  db.py             SQLite 存储层
+  gamedb.py         游戏信息库 gamedb.db 的查询与更新
+  db.py             SQLite 存储层（本地台账 localgamedb.db）
   backup.py         备份、原子写入、回滚
   cli.py / gui.py   命令行 / 本地网页服务
   web/index.html    单文件前端
-  defaults/         随包模板与词库
+  defaults/         随包模板（names.json / gamedb.db）
+tools/
+  build_gamedb.py   从全量 AppID 列表构建 gamedb.db
+  update_gamedb_cn.py  社区中文名灌入 gamedb
 tests/              回归测试与真实分片 fixture
 ```
 

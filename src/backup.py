@@ -191,8 +191,8 @@ def create_backup(appinfo_dir: str | Path, backup_root: str | Path) -> Path:
             data = file.read_bytes()
         except OSError as exc:
             raise _friendly_os_error(exc, f"读取源分片 {file.name} 失败") from exc
-        # 备份的使命就是在主文件出事时可用：写入句柄上 fsync，避免断电
-        # 留下与清单不符的半截副本（§18.2 遗留的父目录 fsync 顺手项）。
+        # 备份的使命就是在主文件出事时可用：写入句柄上 fsync，
+        # 避免断电留下与清单不符的半截副本。
         try:
             with target.open("wb") as handle:
                 handle.write(data)
@@ -257,7 +257,7 @@ def restore_backup(
     target_dir = Path(appinfo_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    # 全量事务（审查 P0-2）：恢复是幂等操作，但中断后的混合状态会让用户
+    # 全量事务：恢复是幂等操作（中断后重跑即可完成），但失败时的
     # 误以为已完整恢复。恢复前先把当前分片快照到临时目录，任何失败
     # （含 KeyboardInterrupt）回滚到恢复前状态，再抛出原始异常。
     import shutil
@@ -395,9 +395,8 @@ def apply_changes(
     for name in sorted(changes):
         if Path(name).name != name or name in (".", ".."):
             raise BackupError(f"invalid shard name: {name!r}")
-        # 最终写入边界的白名单守卫（不变量 2）：上游（Web/CLI/台账校验）
-        # 已各自校验，但底层写入函数不依赖上游保证——直调本函数也必须
-        # 拒绝 icon/type/depots 等非名称字段的改写。
+        # 写入白名单的最终守卫：上游（Web/CLI/台账校验）已各自校验，
+        # 但底层写入函数不依赖上游保证——直调也必须拒绝非名称字段。
         invalid = sorted({
             target
             for targets in changes[name].values()

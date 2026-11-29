@@ -571,7 +571,7 @@ def run_gui(steam_dir: str = r"D:\Steam", config_dir: Path = DEFAULT_CONFIG,
     appinfo_path = Path(steam_dir) / "APPCache" / "APPInfo"
 
     # write_lock 由启动器传入并与 SteamGuard 共享：浏览器模式下 Web 的
-    # 「应用写入」与退出边沿的静默补写必须互斥（审查报告 M-1）
+    # 「应用写入」与退出边沿的静默补写必须互斥
     handler = make_handler(steam_dir, config_path, Path(backup_root),
                            write_lock=write_lock)
     try:

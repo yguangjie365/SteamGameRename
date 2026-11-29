@@ -13,9 +13,8 @@ from pydantic import BaseModel, Field, ValidationError
 import db as dbmod
 import gamedb as gamedbmod
 from backup import atomic_write
-# v1.0.1 架构调整：建议名（gamedb.name_cn）与原名对照（gamedb.name）的
-# 来源切换为 gamedb.db；community.py（renamer.db 社区表 + JSON 下载）与
-# game_names 的共享 CSV/学习沉淀机制随之废弃（开发者说明 §32）。
+# 建议名（gamedb.name_cn）与原名对照（gamedb.name）统一来自 gamedb.db；
+# 台账（审批/自定义名）存于 localgamedb.db，两者隔离。
 from pinyin import sortas_for
 from shard import (  # noqa: F401  is_allowed_target/TARGET_HINT re-export
     AppEntry, Shard, ShardError, TARGET_HINT, app_names, is_allowed_target,
@@ -321,13 +320,11 @@ def resolve_base(
     appid: int | None = None,
     shared_names: dict[int, str] | None = None,
 ) -> tuple[str, str]:
-    """Return the community-dictionary name as the only suggestion source.
+    """返回建议名称（来自 gamedb 的中文名）；无词条时返回空串。
 
-    The signature keeps the historical arguments so callers and tests do not
-    break, but 当前版本起 none of them except ``community_names``/``appid``
-    can produce a suggestion. Official localization, store API, shared CSV,
-    Chinese-looking original names and user overrides are explicitly excluded:
-    if the community dictionary has no entry, the suggestion stays empty.
+    形参保留历史签名以兼容调用方与测试，但除 ``community_names`` /
+    ``appid`` 外均不产生建议：官方本地化、商店接口、共享 CSV、
+    英文原名与用户自定义名都被显式排除——词库无词条时建议为空。
     """
     if community_names and appid is not None:
         name = (community_names.get(appid) or "").strip()

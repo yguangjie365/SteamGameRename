@@ -1,8 +1,7 @@
-"""CSV 交换格式的写入（export-mappings / 台账导出）。
+"""CSV 交换格式写入（export-mappings 命令的导出实现）。
 
-v1.0.1 架构调整：共享词库的两层加载、原名基线与学习沉淀已随 gamedb.db
-架构（开发者说明 §32）废弃——建议名与原名对照统一由 gamedb.db 提供。
-本模块只保留 CSV 导出写盘与公式注入转义。
+建议名与原名对照统一来自 gamedb.db；本模块只负责把台账条目写成
+带 UTF-8 BOM 的 CSV，并对电子表格公式注入做转义。
 """
 from __future__ import annotations
 

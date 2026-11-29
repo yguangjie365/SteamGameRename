@@ -204,7 +204,7 @@ def read_ledger(conn: sqlite3.Connection) -> dict:
     }
 
 
-# store_cache 的读写函数已随商店补全功能移除（§30）；表定义保留，
+# store_cache 表定义保留（存量库兼容），
 # 存量库中的历史数据不再被读取，也无迁移必要。
 
 # ---------------------------------------------------------------- dictionaries
@@ -357,7 +357,7 @@ LEGACY_DB_NAME = "renamer.db"
 
 
 def _migrate_legacy_filename(folder: Path, target: Path) -> None:
-    """renamer.db → localgamedb.db：v1.0.1 架构调整，台账无损过渡。
+    """renamer.db → localgamedb.db：台账无损过渡。
 
     用 sqlite backup API 复制而非文件改名，规避 WAL/SHM 伴生文件的时序
     问题；旧文件移入 migration-backups/ 留档，不参与运行。

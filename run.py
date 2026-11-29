@@ -303,8 +303,8 @@ def main(argv: list[str] | None = None) -> int:
     print("=" * 52)
 
     # SteamGuard：Steam 退出后静默补回被覆盖的汉化。浏览器模式下同样需要。
-    # 写锁与 Web 端点共享一把：守护补写与「应用写入」互斥（审查报告 M-1，
-    # v0.8.0 回退浏览器模式时曾丢失该共享，导致两路写入可并发）。
+    # 写锁与 Web 端点共享一把：守护补写与「应用写入」必须互斥，
+    # 避免两路写入并发。
     from paths import DEFAULT_BACKUPS, DEFAULT_CONFIG
 
     write_lock = threading.Lock()

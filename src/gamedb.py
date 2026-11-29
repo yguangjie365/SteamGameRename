@@ -1,8 +1,8 @@
 """gamedb.db — 全量游戏信息库（appid / name / name_cn / type）。
 
-v1.0.1 架构调整：建议名称与原名对照的来源从 renamer.db 的
-community/original_names 表切换为本库（维护者编辑 name_cn 后上传
-GitHub 分发）。renamer.db 更名 localgamedb.db 后只存台账等本地信息。
+建议名称（name_cn）与原名对照（name）的唯一来源；维护者编辑后经
+GitHub 分发，工具通过「词库更新」下载合并。台账等本地信息存于
+localgamedb.db，与本库隔离。
 """
 from __future__ import annotations
 
@@ -20,8 +20,7 @@ GAMEDB_DOWNLOAD_URL = os.environ.get(
     "STEAM_CN_GAMEDB_URL",
     "https://raw.githubusercontent.com/yguangjie365/SteamGameDB/main/GameDB.db",
 )
-# 国内直连 raw.githubusercontent.com 常超时：直连失败后依次尝试公共加速
-# 镜像（与社区词库下载同一套模式，§31）。
+# 国内直连 raw.githubusercontent.com 常超时：直连失败后依次尝试公共加速镜像。
 _GAMEDB_MIRROR_TEMPLATES = (
     "https://ghfast.top/{url}",
     "https://gh.llkk.cc/{url}",
@@ -65,7 +64,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 
 def connect_readonly(path: str | Path) -> sqlite3.Connection:
-    """只读查询连接：不创建文件、不执行 schema（不变量 7）。
+    """只读查询连接：不创建文件、不执行 schema。
 
     gamedb.db 随程序分发（ensure_config 复制模板），缺失说明安装损坏，
     显式报错比静默建空库更符合双数据库架构的边界。

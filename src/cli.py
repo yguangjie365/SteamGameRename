@@ -37,7 +37,6 @@ from mapping import (
 from paths import (
     DEFAULT_BACKUPS,
     DEFAULT_CONFIG,
-    DEFAULTS_DIR,
     default_backup_root,
     default_config_dir,
     ensure_config,
@@ -446,31 +445,6 @@ def export_mappings(
     dest.parent.mkdir(parents=True, exist_ok=True)
     count = write_shared_names_csv(rows, dest)
     console.print(f"已导出 {count} 条到 {dest}")
-
-
-@app.command("validate-mappings")
-def validate_mappings(ctx: typer.Context) -> None:
-    """校验共享词库：重复 GameID、非法行、原名是否与 Steam 数据一致。"""
-    appinfo, config_dir, _ = _context(ctx)
-    shared = load_shared_names(
-        DEFAULTS_DIR / "game_names.csv", config_dir / "game_names.csv"
-    )
-    actual: dict[int, str] = {}
-    if appinfo.is_dir():
-        for shard, entry in scan_shards(appinfo):
-            name, _ = app_names(shard, entry)
-            actual[entry.appid] = name
-    mismatches = check_originals(shared, actual, shared.names)
-    console.print(
-        f"共享词库：共 {len(shared.names)} 条，"
-        f"重复 {shared.duplicates}，跳过 {shared.skipped}"
-    )
-    for warning in shared.warnings:
-        console.print(f"[yellow]提示: {warning}[/yellow]")
-    for warning in mismatches:
-        console.print(f"[yellow]原名不符: {warning}[/yellow]")
-    if not shared.warnings and not mismatches:
-        console.print("[green]未发现问题[/green]")
 
 
 @app.command("install-task")
