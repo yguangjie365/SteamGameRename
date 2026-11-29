@@ -2121,17 +2121,31 @@ class WriteGuardTests(unittest.TestCase):
             calls = {"n": 0}
             original = backup.atomic_write
 
-            def fail_when_restoring_missing(path, data):
+            # 缺失分片是排序后的第一个恢复目标：第一次写入会真实创建它，
+            # 第二次写入才失败。这样回滚阶段才有"新增分片"需要删除。
+            def fail_second_write(path, data):
                 calls["n"] += 1
-                if Path(path).name == missing_name:
+                if calls["n"] == 1:
+                    # 第一次写入必须确实创建新分片，记录此时状态
+                    original(path, data)
+                    calls["created"] = Path(path).exists()
+                if calls["n"] == 2:
                     raise OSError(errno.ENOSPC, "simulated disk full")
-                return original(path, data)
+                return None
 
             with mock.patch.object(
-                backup, "atomic_write", side_effect=fail_when_restoring_missing
+                backup, "atomic_write", side_effect=fail_second_write
             ):
                 with self.assertRaises(OSError):
                     backup.restore_backup(backup_dir, appinfo)
+
+            self.assertGreaterEqual(
+                calls["n"], 2, "第一次写入应已创建新分片，第二次才失败"
+            )
+            self.assertTrue(
+                calls.get("created"),
+                "失败瞬间新增分片应真实存在，否则本测试无法验证清理逻辑",
+            )
 
             # 回滚后：新建的 missing 分片必须被删除，其余文件内容不变
             self.assertFalse(
