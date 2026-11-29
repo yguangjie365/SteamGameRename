@@ -266,8 +266,6 @@ button,a,input,select{touch-action:manipulation}
 .search kbd{flex:0 0 auto;padding:1px 5px;border:1px solid var(--line);border-radius:4px;
   font:500 10px/1.5 var(--mono);color:var(--faint);background:var(--wash-1)}
 .engine-pick{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end}
-.engine-privacy{display:block;margin-top:2px;font:500 10px/1.4 var(--sans);color:var(--faint);white-space:nowrap}
-@media (max-width:640px){.engine-privacy{white-space:normal;max-width:130px}}
 .sel{appearance:none;-webkit-appearance:none;height:32px;padding:0 20px 0 2px;border:0;
   border-bottom:1px solid transparent;border-radius:0;background:transparent;color:var(--text-2);
   font-size:12px;cursor:pointer;outline:none;
@@ -684,11 +682,10 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
         <option value="200">200 / 页</option>
       </select>
       <div class="engine-pick" title="主动搜索时，当前游戏原名与 AppID 会发送给所选搜索引擎；台账、自定义名称与 Steam 数据不会上传">
-        <select id="engineSel" class="sel" aria-label="AI 搜索引擎" aria-describedby="enginePrivacy">
+        <select id="engineSel" class="sel" aria-label="AI 搜索引擎">
           <option value="bing">Bing AI</option>
           <option value="google">Google AI</option>
         </select>
-        <small class="engine-privacy" id="enginePrivacy">🔍 搜索时发送原名与 AppID</small>
       </div>
     </div>
 
