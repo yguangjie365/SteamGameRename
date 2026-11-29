@@ -265,6 +265,9 @@ button,a,input,select{touch-action:manipulation}
 .search input::placeholder{color:var(--faint)}
 .search kbd{flex:0 0 auto;padding:1px 5px;border:1px solid var(--line);border-radius:4px;
   font:500 10px/1.5 var(--mono);color:var(--faint);background:var(--wash-1)}
+.engine-pick{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end}
+.engine-privacy{display:block;margin-top:2px;font:500 10px/1.4 var(--sans);color:var(--faint);white-space:nowrap}
+@media (max-width:640px){.engine-privacy{white-space:normal;max-width:130px}}
 .sel{appearance:none;-webkit-appearance:none;height:32px;padding:0 20px 0 2px;border:0;
   border-bottom:1px solid transparent;border-radius:0;background:transparent;color:var(--text-2);
   font-size:12px;cursor:pointer;outline:none;
@@ -370,6 +373,7 @@ tr:hover .mini,.mini:focus-visible{opacity:1}
   background:transparent;color:var(--text);font-size:12.5px;outline:none;
   transition:border-color .16s}
 .ninput::placeholder{color:var(--faint)}
+.ninput.draft{border-bottom-color:var(--amber-line);color:var(--amber-ink)}
 tr:hover .ninput{border-bottom-color:var(--line)}
 .ninput:focus{border-bottom-color:var(--accent)}
 .ninput:disabled{opacity:.35;cursor:not-allowed}
@@ -535,7 +539,9 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
 @media (max-width:1080px){
   .act span{display:none}
   .act{width:32px;justify-content:center;padding:0}
-  .act.solid{width:auto;padding:0 11px}
+  /* 主操作「应用写入」在所有尺寸下保留文字标签 */
+  .act.solid, .act.primary{width:auto;padding:0 11px}
+  .act.primary span{display:inline}
 }
 @media (max-width:900px){
   .metrics{display:flex;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none}
@@ -609,7 +615,7 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
       <button class="act" type="button" id="saveBtn" onclick="save()" aria-label="保存台账" title="保存台账到本地 SQLite（Ctrl+S）">
         <svg class="i"><use href="#i-save"/></svg><span>保存台账</span>
       </button>
-      <button class="act solid" type="button" id="applyBtn" onclick="openApply()" aria-label="应用写入" title="确认后写入 Steam 本地缓存">
+      <button class="act solid primary" type="button" id="applyBtn" onclick="openApply()" aria-label="应用写入" title="确认后写入 Steam 本地缓存">
         <svg class="i"><use href="#i-write"/></svg><span>应用写入</span>
       </button>
       <button class="act" type="button" id="syncBtn" onclick="doSync()" aria-label="静默同步" title="只补回 Steam 更新后丢失的已批准名称">
@@ -677,10 +683,13 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
         <option value="100">100 / 页</option>
         <option value="200">200 / 页</option>
       </select>
-      <select id="engineSel" class="sel" aria-label="AI 搜索引擎" title="行内搜索使用的 AI 搜索引擎">
-        <option value="bing">Bing AI</option>
-        <option value="google">Google AI</option>
-      </select>
+      <div class="engine-pick" title="主动搜索时，当前游戏原名与 AppID 会发送给所选搜索引擎；台账、自定义名称与 Steam 数据不会上传">
+        <select id="engineSel" class="sel" aria-label="AI 搜索引擎" aria-describedby="enginePrivacy">
+          <option value="bing">Bing AI</option>
+          <option value="google">Google AI</option>
+        </select>
+        <small class="engine-privacy" id="enginePrivacy">🔍 搜索时发送原名与 AppID</small>
+      </div>
     </div>
 
     <div class="statustabs" id="statusTabs" role="group" aria-label="状态筛选"></div>
@@ -730,7 +739,7 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
   </section>
 
   <footer class="foot">
-    <span>SteamGameRename · 本地运行 · 除词库更新外不联网</span>
+    <span>SteamGameRename · 本地处理台账与 Steam 数据 · 仅词库更新与主动 AI 搜索联网</span>
     <span>写入前自动备份 · 校验失败自动回滚</span>
   </footer>
 </main>
@@ -751,6 +760,19 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
     <div class="sheet-actions">
       <button class="btn" type="button" onclick="closeApply()">取消</button>
       <button class="btn danger" type="button" onclick="doApply()">确认写入</button>
+    </div>
+  </div>
+</div>
+
+<!-- 通用确认 -->
+<div class="mask" id="confirmMask" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="sheet">
+    <p class="eyebrow">Confirm</p>
+    <h2 id="confirmTitle">确认操作</h2>
+    <p id="confirmBody"></p>
+    <div class="sheet-actions">
+      <button class="btn" type="button" onclick="closeModal('confirmMask')">取消</button>
+      <button class="btn danger" type="button" id="confirmOk">确认</button>
     </div>
   </div>
 </div>
@@ -808,6 +830,8 @@ const statusTabs = [['applied', '已生效'], ['pending', '待写入']];
 let rows = [], view = [], page = 0, size = 100, sortKey = '', sortAsc = true;
 let status = '', dirty = false, hasRendered = false, searchedId = '';
 let taskTimer = null, lastTaskMessage = '';
+// 未提交的自定义名草稿：筛选/排序/分页会重建 tbody，必须按 AppID 保留输入值。
+const drafts = new Map();
 
 const ENGINES = {
   bing: {label:'Bing AI', url:q => 'https://www.bing.com/copilotsearch?q=' + encodeURIComponent(q)},
@@ -1009,7 +1033,7 @@ function rowHtml(d, index){
       (esc(d.base_name) || '<span class="none">—</span>') + '</span>' +
       '<button class="adopt' + (adopted ? ' on' : '') + '" type="button"' + (blocked || !d.base_name ? ' disabled' : '') +
       ' onclick="adoptRow(' + id + ')">' + (adopted ? '已采纳' : '采纳') + '</button></div></td>' +
-    '<td><div class="cell-custom"><input class="ninput" value="' + esc(d.custom_name) + '"' +
+    '<td><div class="cell-custom"><input class="ninput' + (drafts.has(id) ? ' draft' : '') + '" value="' + esc(drafts.has(id) ? drafts.get(id) : d.custom_name) + '"' +
       ' placeholder="' + (blocked ? '该条目无名称字段' : '') + '"' +
       ' aria-label="AppID ' + id + ' 自定义名称"' +
       ' title="' + esc(blocked ? (d.note || '该条目在 Steam 数据中没有名称字段') : '输入后点击提交或按 Enter') + '"' +
@@ -1152,6 +1176,7 @@ function adoptRow(id){
   d.approved = true;
   d.status = 'approved';
   d.applied = !!d.in_file;
+  drafts.delete(String(id));
   markDirty();
   render();
   flashSummary();
@@ -1175,6 +1200,7 @@ function submitCustom(id){
   d.approved = true;
   d.status = 'approved';
   d.applied = !!d.in_file;
+  drafts.delete(String(id));
   markDirty();
   render();
   flashSummary();
@@ -1193,6 +1219,7 @@ function revertRow(id){
   d.applied = false;
   d.in_file = false;
   d.status = unapprovedStatus(d);
+  drafts.delete(String(id));
   markDirty();
   render();
   save(true).then(ok => toast(
@@ -1200,7 +1227,28 @@ function revertRow(id){
        : '已清除自定义名称并取消批准，保存失败，请点「保存台账」重试',
     ok ? 'ok' : 'err'));
 }
+// 项目自带确认弹窗：避免混用浏览器原生 confirm 的视觉体系。
+function askConfirm(title, body, onOk){
+  $('confirmTitle').textContent = title;
+  $('confirmBody').textContent = body;
+  const btn = $('confirmOk');
+  btn.onclick = () => { closeModal('confirmMask'); onOk(); };
+  openModal('confirmMask');
+}
 function approveVisible(on){
+  if (!on) {
+    const affected = view.filter(d => d.approved && d.status !== 'unsupported').length;
+    if (!affected) { toast('当前筛选中没有已批准条目', 'err'); return; }
+    askConfirm(
+      '取消批准',
+      `当前筛选中有 ${affected} 条已批准记录。取消批准后，这些条目将不再参与后续写入或同步。是否继续？`,
+      () => doApproveVisible(false),
+    );
+    return;
+  }
+  doApproveVisible(true);
+}
+function doApproveVisible(on){
   let n = 0, skipped = 0;
   view.forEach(d => {
     if (d.status === 'unsupported') { skipped++; return; }
@@ -1223,6 +1271,7 @@ function approveVisible(on){
     }
   });
   if (n) markDirty();
+  drafts.clear();  // 批量改动覆盖当前筛选行，未提交草稿一并作废
   render();
   flashSummary();
   const summary = (on ? '采纳建议' : '取消批准') + '了 ' + n + ' 条' + (skipped ? '，跳过 ' + skipped + ' 条' : '');
@@ -1552,6 +1601,15 @@ async function quitServer(){
 
 /* ------------------------------------------------------------ bind + boot */
 function bind(){
+  // 自定义名草稿：输入即按 AppID 暂存，重绘时恢复；提交/清除后才删除。
+  $('rows').addEventListener('input', e => {
+    const input = e.target.closest('.ninput');
+    if (!input) return;
+    const tr = input.closest('tr');
+    if (!tr || !tr.dataset.id) return;
+    if (input.value === '') drafts.delete(tr.dataset.id);
+    else drafts.set(tr.dataset.id, input.value);
+  });
   $('statusTabs').innerHTML = statusTabs.map(([v, label]) =>
     '<button class="stab" type="button" data-status="' + v + '" aria-pressed="false">' + label + '</button>'
   ).join('');
