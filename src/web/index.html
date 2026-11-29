@@ -308,7 +308,7 @@ button,a,input,select{touch-action:manipulation}
 .tablewrap{overflow:visible}
 table{width:100%;border-collapse:collapse;table-layout:fixed}
 thead th{
-  position:sticky;top:var(--rail-h);z-index:20;padding:13px 12px;text-align:center;
+  position:sticky;top:var(--rail-h);z-index:20;padding:13px 12px;text-align:left;
   border-bottom:1px solid var(--line-2);background:var(--glass-strong);
   backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
   font:600 10px/1 var(--font);letter-spacing:.14em;color:var(--faint);text-transform:uppercase;
@@ -345,6 +345,8 @@ tbody.intro tr{animation:rise .44s var(--ease) backwards;animation-delay:calc(va
 .c-appid a:hover{color:var(--accent-2);border-bottom-color:var(--accent-line-strong)}
 .orig{display:flex;align-items:center;gap:4px;min-width:0}
 .orig .txt{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--text);font-size:13px}
+.disp{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   color:var(--text);font-size:13px}
 .orig .none{color:var(--faint);font-size:12px}
 .mini{display:inline-grid;place-items:center;flex:0 0 24px;width:24px;height:24px;padding:0;
@@ -699,13 +701,14 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
         <caption class="sr-only">Steam 游戏名称台账</caption>
         <colgroup>
           <col style="width:78px"><col style="width:88px">
-          <col style="width:24%"><col style="width:22%"><col style="width:24%"><col style="width:96px">
+          <col style="width:20%"><col style="width:19%"><col style="width:18%"><col style="width:17%"><col style="width:17%"><col style="width:96px">
         </colgroup>
         <thead>
           <tr>
             <th data-sort="app_type" aria-sort="none" tabindex="0">类型<span class="ar"></span></th>
             <th data-sort="appid" aria-sort="none" tabindex="0">AppID<span class="ar"></span></th>
             <th data-sort="original_name" aria-sort="none" tabindex="0">游戏名称<span class="ar"></span></th>
+            <th title="Steam 客户端库列表里当前实际显示的名称">显示名称</th>
             <th data-sort="base_name" aria-sort="none" tabindex="0">建议名称<span class="ar"></span></th>
             <th data-sort="custom_name" aria-sort="none" tabindex="0">自定义名称<span class="ar"></span></th>
             <th data-sort="status" aria-sort="none" tabindex="0">状态<span class="ar"></span></th>
@@ -1001,6 +1004,8 @@ function rowHtml(d, index){
       (esc(origOf(d)) || '<span class="none">（无名称字段）</span>') + '</span>' +
       '<button class="mini" type="button" data-search="' + id + '" aria-label="用' + esc(engineLabel()) + '搜索 ' + esc(origOf(d) || id) + '" title="用' + esc(engineLabel()) + '搜索这款游戏"' +
       ' onclick="searchGame(' + id + ')"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></button></div></td>' +
+    '<td><span class="disp" title="' + esc(d.original_name || '') + '">' +
+      (esc(d.original_name) || '<span class="none">—</span>') + '</span></td>' +
     '<td><div class="sug"><span class="txt" title="' + esc(d.base_name || '暂无建议名称') + '">' +
       (esc(d.base_name) || '<span class="none">—</span>') + '</span>' +
       '<button class="adopt' + (adopted ? ' on' : '') + '" type="button"' + (blocked || !d.base_name ? ' disabled' : '') +
