@@ -57,10 +57,27 @@ def gamedb_path(config_dir: str | Path) -> Path:
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
-    """Open (creating if needed) gamedb.db and make sure the schema exists."""
+    """读写连接：仅供下载合并等显式写流程使用（会创建库与 schema）。"""
     conn = sqlite3.connect(str(path), timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute(_SCHEMA)
+    return conn
+
+
+def connect_readonly(path: str | Path) -> sqlite3.Connection:
+    """只读查询连接：不创建文件、不执行 schema（不变量 7）。
+
+    gamedb.db 随程序分发（ensure_config 复制模板），缺失说明安装损坏，
+    显式报错比静默建空库更符合双数据库架构的边界。
+    """
+    p = Path(path)
+    if not p.is_file():
+        raise ValueError(
+            f"游戏信息库 {p} 缺失。请重新安装程序，"
+            "或通过「词库更新」重新获取（下载地址可用 STEAM_CN_GAMEDB_URL 覆盖）。"
+        )
+    conn = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=10)
+    conn.row_factory = sqlite3.Row
     return conn
 
 
@@ -130,6 +147,7 @@ def download_and_merge(
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     download = dest.with_suffix(".download")
+    download.unlink(missing_ok=True)  # 上次失败的残留
     errors: list[str] = []
     payload: bytes | None = None
     for candidate in _candidate_urls(url):
@@ -159,7 +177,10 @@ def download_and_merge(
         # 旧库留一份带时间戳的副本，合并出问题可手动回退
         stamp = dest.stat().st_mtime_ns
         backup = dest.with_suffix(f".pre-update-{stamp}.bak")
-        backup.write_bytes(dest.read_bytes())
+        try:
+            backup.write_bytes(dest.read_bytes())
+        except OSError as exc:
+            raise ValueError(f"无法备份现有 gamedb.db：{exc}") from exc
 
     conn = sqlite3.connect(str(dest))
     try:

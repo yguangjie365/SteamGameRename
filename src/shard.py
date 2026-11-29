@@ -10,6 +10,7 @@ Layout (all little endian):
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
 import zlib
 from dataclasses import dataclass
@@ -29,6 +30,22 @@ from vdf import (
     set_node_text,
     validate_name,
 )
+
+# 写入目标白名单：只有名称相关字段允许改写，其余（icon/type/depots 等）
+# 一个字节都不能动，防止误改 Steam 元数据。
+TARGET_HINT = "只允许 common.name、common.sortas 或 name_localized.<语言>"
+_LANG_SUFFIX = re.compile(r"[a-z_]{2,20}")
+
+
+def is_allowed_target(target: str) -> bool:
+    if not isinstance(target, str):
+        return False
+    if target in ("common.name", "common.sortas"):
+        return True
+    if target.startswith("name_localized."):
+        return bool(_LANG_SUFFIX.fullmatch(target.split(".", 1)[1]))
+    return False
+
 
 MAGIC_V42 = 0x0756442A
 HEADER_SIZE = 44

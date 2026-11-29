@@ -17,7 +17,10 @@ from backup import atomic_write
 # 来源切换为 gamedb.db；community.py（renamer.db 社区表 + JSON 下载）与
 # game_names 的共享 CSV/学习沉淀机制随之废弃（开发者说明 §32）。
 from pinyin import sortas_for
-from shard import AppEntry, Shard, ShardError, app_names, parse_file, target_path
+from shard import (  # noqa: F401  is_allowed_target/TARGET_HINT re-export
+    AppEntry, Shard, ShardError, TARGET_HINT, app_names, is_allowed_target,
+    parse_file, target_path,
+)
 from vdf import CJK, find_string, get_node, node_text, resolve
 
 TYPE_LABELS = {
@@ -34,20 +37,8 @@ TYPE_LABELS = {
 # common_name：原名即中文的条目用它标记 unchanged 状态（见 _plan_entry），
 # 不代表它参与建议名合成。
 
-# 只有名称字段允许写入；写进 common.icon 之类会静默破坏 appinfo 元数据
-_LANG_SUFFIX = re.compile(r"[a-z_]{2,20}")
-TARGET_HINT = "只允许 common.name、common.sortas 或 name_localized.<语言>"
-
-
-def is_allowed_target(target: str) -> bool:
-    if not isinstance(target, str):
-        return False
-    if target in ("common.name", "common.sortas"):
-        return True
-    if target.startswith("name_localized."):
-        return bool(_LANG_SUFFIX.fullmatch(target.split(".", 1)[1]))
-    return False
-
+# 写入目标白名单（is_allowed_target / TARGET_HINT）已下沉到 shard.py——
+# 底层 apply_changes 的最终守卫需要它，mapping 从 shard re-export 兼容旧引用。
 
 def classify_app(shard: Shard, entry: AppEntry) -> tuple[str, str]:
     """Return (normalized category, raw common.type)."""
@@ -527,7 +518,7 @@ def plan_from_config(
     pairs = scan_shards(appinfo_dir, shard_names=shard_names)
     appids = {entry.appid for _, entry in pairs}
     if appids:
-        gconn = gamedbmod.connect(gamedbmod.gamedb_path(folder))
+        gconn = gamedbmod.connect_readonly(gamedbmod.gamedb_path(folder))
         try:
             community = gamedbmod.query_name_cn(gconn, appids)
             originals = gamedbmod.query_names(gconn, appids)

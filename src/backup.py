@@ -12,9 +12,11 @@ from pathlib import Path
 
 from shard import (
     Shard,
+    TARGET_HINT,
     build_bytes,
     build_bytes_with_new_keys,
     check_targets,
+    is_allowed_target,
     parse_bytes,
     parse_file,
     verify,
@@ -185,7 +187,10 @@ def create_backup(appinfo_dir: str | Path, backup_root: str | Path) -> Path:
     }
     for file in files:
         target = destination / file.name
-        data = file.read_bytes()
+        try:
+            data = file.read_bytes()
+        except OSError as exc:
+            raise _friendly_os_error(exc, f"读取源分片 {file.name} 失败") from exc
         # 备份的使命就是在主文件出事时可用：写入句柄上 fsync，避免断电
         # 留下与清单不符的半截副本（§18.2 遗留的父目录 fsync 顺手项）。
         try:
@@ -251,8 +256,32 @@ def restore_backup(
     manifest = verify_backup(backup_dir)
     target_dir = Path(appinfo_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
-    for name in manifest["files"]:
-        atomic_write(target_dir / name, (Path(backup_dir) / name).read_bytes())
+
+    # 全量事务（审查 P0-2）：恢复是幂等操作，但中断后的混合状态会让用户
+    # 误以为已完整恢复。恢复前先把当前分片快照到临时目录，任何失败
+    # （含 KeyboardInterrupt）回滚到恢复前状态，再抛出原始异常。
+    import shutil
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="restore-rollback-") as rollback:
+        current = sorted(target_dir.glob("appinfo_*.vdf"))
+        for path in current:
+            shutil.copy2(path, Path(rollback) / path.name)
+        try:
+            for name in manifest["files"]:
+                atomic_write(
+                    target_dir / name, (Path(backup_dir) / name).read_bytes()
+                )
+        except BaseException as original:
+            try:
+                for saved in Path(rollback).glob("appinfo_*.vdf"):
+                    atomic_write(target_dir / saved.name, saved.read_bytes())
+            except Exception as rollback_error:
+                raise BackupError(
+                    f"restore failed: {original}; rollback also failed: "
+                    f"{rollback_error}（当前分片已混杂，请重新执行一次恢复）"
+                ) from original
+            raise
     return len(manifest["files"])
 
 
@@ -366,6 +395,19 @@ def apply_changes(
     for name in sorted(changes):
         if Path(name).name != name or name in (".", ".."):
             raise BackupError(f"invalid shard name: {name!r}")
+        # 最终写入边界的白名单守卫（不变量 2）：上游（Web/CLI/台账校验）
+        # 已各自校验，但底层写入函数不依赖上游保证——直调本函数也必须
+        # 拒绝 icon/type/depots 等非名称字段的改写。
+        invalid = sorted({
+            target
+            for targets in changes[name].values()
+            for target in targets
+            if not is_allowed_target(target)
+        })
+        if invalid:
+            raise BackupError(
+                f"{name}: 非法写入目标 {invalid}（{TARGET_HINT}）"
+            )
         path = source / name
         shard = parsed.get(name)
         # 外部传入的解析树可能已过期（plan 与 apply 之间 Steam 改写过），

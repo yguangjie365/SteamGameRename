@@ -462,6 +462,7 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp)
             shutil.copy(CONFIG / "names.json", config)
+            shutil.copy2(CONFIG / "gamedb.db", config / "gamedb.db")
             via_config = plan_from_config(FIXTURES, config, include_no_zh=True)
             direct = build_plan(
                 FIXTURES, load_names(config / "names.json"),
@@ -627,6 +628,7 @@ class GuiApiTests(unittest.TestCase):
         shutil.copytree(FIXTURES, self.appinfo)
         self.config = root / "config"
         self.config.mkdir()
+        shutil.copy2(CONFIG / "gamedb.db", self.config / "gamedb.db")
         names = {
             "schema_version": 1,
             "defaults": {
@@ -1225,6 +1227,7 @@ class SteamOriginalNameTests(unittest.TestCase):
             (config / "names.json").write_text(
                 json.dumps(names, ensure_ascii=False), encoding="utf-8"
             )
+            shutil.copy2(CONFIG / "gamedb.db", config / "gamedb.db")
             plan = mapping.plan_from_config(self._build_renamed_shard(tmp), config)
             row = next(x for x in plan if x.appid == self.APPID)
             # Steam 文件里已变成中文名，但展示字段保留最初英文名
@@ -1911,6 +1914,156 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("write_lock", inspect.signature(run_gui).parameters)
         handler = make_handler(".", Path("."), Path("."), write_lock=lock)
         self.assertIsNotNone(handler)
+
+class WriteGuardTests(unittest.TestCase):
+    def test_apply_rejects_non_whitelisted_target(self):
+        """P0 回归：底层 apply_changes 必须独立拒绝非白名单目标（不变量 2）。"""
+        import errno
+
+        import backup
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            appinfo = tmp / "APPInfo"
+            shutil.copytree(FIXTURES, appinfo)
+            # 模拟目标存在（common.type 在 fixture 中真实存在）
+            from shard import parse_file
+
+            shard = parse_file(appinfo / "appinfo_17.vdf")
+            entry = shard.by_appid[443510]
+            from shard import resolve as shard_resolve
+
+            assert shard_resolve(shard.codec, entry.root, ["common", "type"])
+            with mock.patch.object(backup.os, "replace") as spy_replace:
+                with self.assertRaises(backup.BackupError) as ctx:
+                    backup.apply_changes(
+                        appinfo,
+                        {"appinfo_17.vdf": {443510: {"common.type": "tool"}}},
+                        tmp / "backups",
+                        require_steam_closed=False,
+                    )
+            self.assertIn("非法写入目标", str(ctx.exception))
+            self.assertIn("common.type", str(ctx.exception))
+            spy_replace.assert_not_called(), "预检拒绝后不得触及任何写入"
+            shard_after = parse_file(appinfo / "appinfo_17.vdf")
+            self.assertNotIn(
+                "common.type",
+                json.dumps(
+                    _shard_summary(shard_after), ensure_ascii=False
+                ),
+            )
+
+    def test_restore_rolls_back_all_shards_on_failure(self):
+        """P0 回归：恢复中断必须回滚到恢复前状态，不得留混合分片。"""
+        import backup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            appinfo = tmp / "APPInfo"
+            shutil.copytree(FIXTURES, appinfo)
+            backup_dir = backup.create_backup(appinfo, tmp / "backups")
+            names = sorted(appinfo.glob("appinfo_*.vdf"))
+            self.assertGreaterEqual(len(names), 2)
+            # 改乱当前分片（模拟用户已写入/Steam 已覆盖的状态）
+            current = {}
+            for path in names:
+                current[path.name] = b"CURRENT-" + path.name.encode()
+                path.write_bytes(current[path.name])
+
+            original = backup.atomic_write
+            calls = {"n": 0}
+
+            def fail_second(path, data):
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise OSError(errno.ENOSPC, "simulated disk full")
+                original(path, data)
+
+            with mock.patch.object(backup, "atomic_write", side_effect=fail_second):
+                with self.assertRaises(OSError):
+                    backup.restore_backup(backup_dir, appinfo)
+
+            # 回滚断言：每个分片都回到恢复前状态（CURRENT- 前缀）
+            for path in names:
+                self.assertEqual(
+                    path.read_bytes(), current[path.name],
+                    f"{path.name} 未回滚到恢复前状态",
+                )
+            self.assertEqual(calls["n"], 2, "第二个文件失败后应立即中止")
+
+    def test_plan_does_not_create_missing_gamedb(self):
+        """P0 回归：查询路径不得创建/初始化缺失的 gamedb.db（不变量 7）。"""
+        import gamedb as gamedbmod
+        import mapping
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = tmp / "config"
+            config.mkdir()
+            (config / "names.json").write_text(
+                json.dumps({"schema_version": 1, "defaults": {}, "entries": {}}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError) as ctx:
+                mapping.plan_from_config(FIXTURES, config)
+            self.assertIn("缺失", str(ctx.exception))
+            self.assertFalse(
+                (config / "gamedb.db").exists(), "查询不得创建 gamedb.db"
+            )
+            # 正常提供 gamedb 后同一调用应成功
+            shutil.copy2(FIXTURE_CONFIG / "gamedb.db", config / "gamedb.db")
+            plan = mapping.plan_from_config(FIXTURES, config)
+            self.assertTrue(plan)
+
+    def test_download_cleans_invalid_temp_file(self):
+        """P1 回归：全部镜像校验失败后 .download 临时文件应被清理。"""
+        import httpx
+
+        import gamedb as gamedbmod
+        from gamedb import GAMEDB_DOWNLOAD_URL
+
+        bad = Path(__import__("tempfile").gettempdir()) / "gamedb-bad2.db"
+        bad.write_bytes(b"not a database")
+        target = Path(__import__("tempfile").gettempdir()) / "gamedb-clean.db"
+        target.unlink(missing_ok=True)
+
+        class FakeResp:
+            content = bad.read_bytes()
+            def raise_for_status(self):
+                return None
+
+        with mock.patch.object(gamedbmod.httpx, "get", return_value=FakeResp()):
+            with self.assertRaises(ValueError):
+                gamedbmod.download_and_merge(target)
+        self.assertFalse(target.with_suffix(".download").exists())
+        self.assertFalse(target.exists())
+        bad.unlink(missing_ok=True)
+
+    def test_backup_read_permission_error_is_friendly(self):
+        """P1 回归：读取源分片失败要给出可行动的中文提示。"""
+        import errno
+        from unittest import mock
+
+        import backup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            appinfo = tmp / "APPInfo"
+            shutil.copytree(FIXTURES, appinfo)
+            victim = appinfo / "appinfo_00.vdf"
+            real_read = Path.read_bytes
+
+            def denied_read(self):
+                if self == victim:
+                    raise OSError(errno.EACCES, "Access is denied")
+                return real_read(self)
+
+            with mock.patch.object(Path, "read_bytes", denied_read):
+                with self.assertRaises(backup.BackupError) as ctx:
+                    backup.create_backup(appinfo, tmp / "backups")
+            self.assertIn("读取源分片", str(ctx.exception))
+            self.assertIn("失败", str(ctx.exception))
+
 
 class WriteGuardTests(unittest.TestCase):
     def test_friendly_os_error_messages(self):
