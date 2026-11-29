@@ -1,6 +1,7 @@
 """Backup, atomic write and rollback for Steam appinfo shards."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -26,6 +27,23 @@ CREATABLE_TARGETS = frozenset({"common.sortas"})
 
 class BackupError(RuntimeError):
     pass
+
+
+def _friendly_os_error(exc: OSError, context: str) -> OSError:
+    """把底层 OSError 翻译成用户能行动的中文提示（原异常仍作为 cause）。
+
+    只翻译两类最常见且可行动的错误：磁盘空间不足、文件被占用/权限不足
+    （Windows 上 Steam 或杀毒软件扫描分片时会出现后者）。其余错误原样
+    返回，避免过度解读掩盖真实原因。
+    """
+    if exc.errno == errno.ENOSPC:
+        return OSError(f"{context}：磁盘空间不足，请清理后重试（{exc.strerror}）")
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        return OSError(
+            f"{context}：文件被占用或权限不足——"
+            "请确认 Steam/杀毒软件未锁定该文件后重试"
+        )
+    return exc
 
 
 def sha256_file(path: str | Path) -> str:
@@ -127,6 +145,14 @@ def atomic_write(path: str | Path, data: bytes) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_name, target)
+    except OSError as exc:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
+        raise _friendly_os_error(
+            exc, f"写入 {target.name} 失败"
+        ) from exc
     except Exception:
         try:
             os.unlink(temp_name)
@@ -162,10 +188,15 @@ def create_backup(appinfo_dir: str | Path, backup_root: str | Path) -> Path:
         data = file.read_bytes()
         # 备份的使命就是在主文件出事时可用：写入句柄上 fsync，避免断电
         # 留下与清单不符的半截副本（§18.2 遗留的父目录 fsync 顺手项）。
-        with target.open("wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
+        try:
+            with target.open("wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError as exc:
+            raise _friendly_os_error(
+                exc, f"备份 {file.name} 失败"
+            ) from exc
         manifest["files"][file.name] = hashlib.sha256(data).hexdigest()
     atomic_write(
         destination / "manifest.json",

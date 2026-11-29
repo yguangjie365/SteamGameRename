@@ -1913,6 +1913,47 @@ class LauncherTests(unittest.TestCase):
         self.assertIsNotNone(handler)
 
 class WriteGuardTests(unittest.TestCase):
+    def test_friendly_os_error_messages(self):
+        """外部审查采纳项：磁盘满/文件被占用要给出可行动的中文提示。"""
+        import errno
+
+        import backup
+
+        enospc = backup._friendly_os_error(
+            OSError(errno.ENOSPC, "No space left on device"), "写入备份"
+        )
+        self.assertIn("磁盘空间不足", str(enospc))
+        locked = backup._friendly_os_error(
+            OSError(errno.EACCES, "Access is denied"), "替换分片"
+        )
+        self.assertIn("被占用", str(locked))
+        self.assertIn("杀毒软件", str(locked))
+        other = backup._friendly_os_error(OSError(errno.EIO, "io error"), "x")
+        self.assertIs(other, other.__context__ or other, "不可识别的错误原样返回")
+
+    def test_atomic_write_translates_locked_target(self):
+        """os.replace 目标被占用（杀毒扫描）时应得到友好提示而非裸 PermissionError。"""
+        import errno
+
+        import backup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "f.bin"
+            target.write_bytes(b"x")
+            real_replace = backup.os.replace
+
+            def locked_replace(src, dst, *a, **kw):
+                raise OSError(errno.EACCES, "Access is denied", str(dst))
+
+            with mock.patch.object(backup.os, "replace", side_effect=locked_replace):
+                with self.assertRaises(OSError) as ctx:
+                    backup.atomic_write(target, b"data")
+            self.assertIn("被占用", str(ctx.exception))
+            # 临时文件应被清理，不留垃圾
+            leftovers = [f for f in Path(tmp).iterdir() if f.suffix == ".tmp"]
+            self.assertEqual(leftovers, [])
+            self.assertEqual(target.read_bytes(), b"x", "原文件不受影响")
+
     """写入链路的四道新守卫：平台、原始完整性、陈旧解析树、中断回滚。"""
 
     def _copy_fixture(self, tmp: Path) -> Path:

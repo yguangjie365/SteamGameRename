@@ -1,5 +1,7 @@
 # SteamGameRename
 
+[![Tests](https://github.com/yguangjie365/SteamGameRename/actions/workflows/test.yml/badge.svg)](https://github.com/yguangjie365/SteamGameRename/actions/workflows/test.yml)
+
 把 Steam 库里的英文游戏名改成中文——直接改写本机 `appinfo_*.vdf` 缓存，客户端重启后库列表就是中文。
 
 纯本地运行，不联网发请求（除可选的词库更新），不上传任何数据。
