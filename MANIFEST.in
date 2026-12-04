@@ -7,5 +7,5 @@ include "SteamGameRename.bat"
 include "创建桌面快捷方式.bat"
 include "安装依赖.bat"
 recursive-include src *.py
-recursive-include src/web *.html
-recursive-include src/defaults *.json *.csv
+recursive-include src/web *.html *.woff2
+recursive-include src/defaults *.json *.db

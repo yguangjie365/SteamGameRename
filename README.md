@@ -29,13 +29,13 @@ Steam 官方只对部分游戏提供简体中文名，大量独立游戏、老�
 - 静默同步：Steam 更新覆盖汉化后，一键补回已批准项
 - 浏览器界面：系统默认浏览器打开，Steam 退出后自动补写
 - 双主题界面（浅色 / 深色，记住偏好）、表格列排序、快捷键（Ctrl+S 保存、/ 搜索、Esc 关弹窗）
-- 行内 AI 搜索：🔍 在 Bing / Google 的 AI 模式里提问「Steam 游戏《原名》（AppID N） 的简体中文名称是什么？」，按官方中文名 → 国内游戏网站公认社区译名 → 均无 的三级取值链查询并注明译名性质，带 AppID 避免同名混淆（防止 AI 编造）
+- 行内 AI 搜索：🔍 在 Bing / Google 的 AI 模式里提问「Steam 游戏《原名》（AppID N）有官方简体中文名吗？如果没有，国内玩家社区普遍使用的译名是什么？请注明答案是官方中文名还是社区译名。」，同时列出 3DM、游民星空、Bilibili、中文维基百科作为社区来源，带 AppID 避免同名混淆（防止 AI 编造）
 - 建议名称只来自游戏信息库 gamedb.db 的 name_cn：有就显示、没有就留空；官方本地化、中文原名和用户自定义名都不进入建议列
 
 **工程细节**
 
 - 分片解析结果按 `(mtime, size)` 增量缓存，Steam 只改 1 个分片时重算约 20 ms
-- 词库（社区 / 商店 / 原名）走 SQLite 按需查询，耗时与词库规模无关
+- 游戏信息库 `gamedb.db` 与本地台账 `localgamedb.db` 走 SQLite 按需查询，不整库加载到内存
 - 台账与词库统一存入 SQLite；旧 JSON 仅在首次迁移时读取并备份，之后不再作为运行数据源
 - 可随时用 `export-ledger` 导出可读 JSON 备份，便于查看、diff 和归档
 
@@ -83,8 +83,8 @@ python src/cli.py export-ledger -o names-export.json  # 从 SQLite 导出台账
 
 ```
 run.py             程序入口：本地服务 + 浏览器 + Steam 退出后自动补写
-steam_locator.py    Steam 安装目录探测（参数/环境变量/注册表/常见路径/全盘扫描）
 src/
+  steam_locator.py  Steam 安装目录探测（参数/环境变量/注册表/常见路径/全盘扫描）
   vdf.py            二进制 VDF 编解码
   shard.py          appinfo 分片读写、校验与写入白名单
   mapping.py        名称映射与计划生成
