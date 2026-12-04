@@ -448,6 +448,8 @@ tr:hover .mini.submit,tr:hover .mini.revert,.mini.submit:focus-visible,.mini.rev
 .sheet p b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
 .sheet .warn{color:var(--amber-ink)}
 .sheet .hint{color:var(--faint);font-size:11.5px}
+/* 确认弹窗正文保留换行（原先由原生 confirm 承担，现在交给本页渲染） */
+#confirmBody{white-space:pre-line}
 .sheet .ruled{height:1px;background:var(--line);margin:18px 0}
 .sheet-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:22px}
 .btn{height:32px;padding:0 14px;border:1px solid var(--line-2);border-radius:6px;
@@ -692,7 +694,7 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
     <div class="statustabs" id="statusTabs" role="group" aria-label="状态筛选"></div>
 
     <div class="bulk">
-      <div class="summary" id="summary">—</div>
+      <div class="summary" id="summary" role="status" aria-live="polite">—</div>
       <span class="lastsearch" id="lastSearch" hidden></span>
       <div class="bulk-actions">
         <button class="lnk" type="button" onclick="approveVisible(true)">采纳当前筛选</button>
@@ -768,7 +770,7 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
     <h2 id="confirmTitle">确认操作</h2>
     <p id="confirmBody"></p>
     <div class="sheet-actions">
-      <button class="btn" type="button" onclick="closeModal('confirmMask')">取消</button>
+      <button class="btn" type="button" onclick="cancelConfirm()">取消</button>
       <button class="btn danger" type="button" id="confirmOk">确认</button>
     </div>
   </div>
@@ -825,6 +827,8 @@ const SOURCE_LABEL = {user_override:'手动编辑', shared_csv:'共享词库', l
 const statusTabs = [['applied', '已生效'], ['pending', '待写入']];
 
 let rows = [], view = [], page = 0, size = 100, sortKey = '', sortAsc = true;
+// 有序缓存：只在 sortKey/sortAsc 变化时重排一次，之后筛选直接按序过滤
+let sortedRows = [], sortedSig = '';
 let status = '', dirty = false, hasRendered = false, searchedId = '';
 let taskTimer = null, lastTaskMessage = '';
 // 未提交的自定义名草稿：筛选/排序/分页会重建 tbody，必须按 AppID 保留输入值。
@@ -948,13 +952,26 @@ function moveInk(){
 }
 function updateStats(animate){
   const type = $('typeFilter').value;
-  const scope = type ? rows.filter(d => d.app_type === type) : rows;
-  setNum($('sTotal'), scope.length, animate);
-  setNum($('sApproved'), scope.filter(d => d.approved).length, animate);
-  setNum($('sSuggested'), scope.filter(d => d.status === 'suggested').length, animate);
-  setNum($('sNozh'), scope.filter(d => d.status === 'no_zh').length, animate);
-  setNum($('sUnchanged'), scope.filter(d => d.status === 'unchanged').length, animate);
-  setNum($('sUnsupported'), scope.filter(d => d.status === 'unsupported').length, animate);
+  // 单趟统计：原来对全量 rows 连开 7 次 filter，每帧要把全库扫 7 遍
+  let scopeLen = 0, approved = 0, suggested = 0, nozh = 0,
+      unchanged = 0, unsupported = 0, applied = 0;
+  for (let i = 0; i < rows.length; i++){
+    const d = rows[i];
+    if (type && d.app_type !== type) continue;
+    scopeLen++;
+    if (d.approved) approved++;
+    if (d.status === 'suggested') suggested++;
+    if (d.status === 'no_zh') nozh++;
+    if (d.status === 'unchanged') unchanged++;
+    if (d.status === 'unsupported') unsupported++;
+    if (d.applied) applied++;
+  }
+  setNum($('sTotal'), scopeLen, animate);
+  setNum($('sApproved'), approved, animate);
+  setNum($('sSuggested'), suggested, animate);
+  setNum($('sNozh'), nozh, animate);
+  setNum($('sUnchanged'), unchanged, animate);
+  setNum($('sUnsupported'), unsupported, animate);
   setNum($('sVisible'), view.length, animate);
 
   const active = (status === 'applied' || status === 'pending') ? 'approved' : status;
@@ -962,11 +979,10 @@ function updateStats(animate){
     b.setAttribute('aria-pressed', String(b.dataset.status === active));
   });
 
-  const applied = scope.filter(d => d.applied).length;
   $('summary').innerHTML =
     '显示 <b>' + view.length + '</b> / <b>' + rows.length + '</b> 条' +
-    (type ? ' · ' + esc(LABELS[type] || type) + ' <b>' + scope.length + '</b>' : '') +
-    ' · 已批准 <b>' + scope.filter(d => d.approved).length + '</b>' +
+    (type ? ' · ' + esc(LABELS[type] || type) + ' <b>' + scopeLen + '</b>' : '') +
+    ' · 已批准 <b>' + approved + '</b>' +
     ' · 已生效 <b>' + applied + '</b>';
 }
 function renderTabs(){
@@ -981,24 +997,46 @@ function updateSortIndicators(){
     th.querySelector('.ar').textContent = on ? (sortAsc ? '↑' : '↓') : '';
   });
 }
+/* 搜索用的小写索引：AppID / 原名 / 建议名 / 自定义名拼成一条小写串，按行缓存。
+   改自定义名时只让这一行失效，避免每敲一个字都为全库重新分配字符串。 */
+const SEP = String.fromCharCode(31);   // 单元分隔符，游戏名里不会出现
+function hay(d){
+  if (d._hay == null){
+    d._hay = (String(d.appid) + SEP + origOf(d) + SEP +
+      (d.base_name || '') + SEP + (d.custom_name || '')).toLowerCase();
+  }
+  return d._hay;
+}
+/* 一行的可搜索文本或排序字段变了 → 该行索引作废，有序缓存一并作废 */
+function invalidateRow(d){
+  d._hay = null;
+  sortedSig = '';
+}
+function comparator(a, b){
+  if (sortKey === 'appid') {
+    const x = Number(a.appid), y = Number(b.appid);
+    return sortAsc ? x - y : y - x;
+  }
+  const x = String(sortKey === 'original_name' ? origOf(a) : (a[sortKey] || ''));
+  const y = String(sortKey === 'original_name' ? origOf(b) : (b[sortKey] || ''));
+  return sortAsc ? x.localeCompare(y, 'zh') : y.localeCompare(x, 'zh');
+}
+/* 排序只取决于 sortKey/sortAsc：缓存一份有序数组，之后的筛选按序过滤即可，
+   不必每次击键都对全库做一遍中文 localeCompare（整个页面最贵的一步）。 */
+function ensureSorted(){
+  const sig = sortKey + '|' + (sortAsc ? '1' : '0');
+  if (sortedSig === sig) return;
+  sortedRows = rows.slice();
+  if (sortKey) sortedRows.sort(comparator);
+  sortedSig = sig;
+}
 function compute(){
   const q = $('q').value.trim().toLowerCase();
   const type = $('typeFilter').value;
-  view = rows.filter(d =>
+  ensureSorted();
+  view = sortedRows.filter(d =>
     (!type || d.app_type === type) && matchStatus(d, status) &&
-    (!q || String(d.appid).includes(q) || origOf(d).toLowerCase().includes(q) ||
-      (d.base_name || '').toLowerCase().includes(q) || (d.custom_name || '').toLowerCase().includes(q)));
-  if (sortKey) {
-    view.sort((a, b) => {
-      if (sortKey === 'appid') {
-        const x = Number(a.appid), y = Number(b.appid);
-        return sortAsc ? x - y : y - x;
-      }
-      const x = String(sortKey === 'original_name' ? origOf(a) : (a[sortKey] || ''));
-      const y = String(sortKey === 'original_name' ? origOf(b) : (b[sortKey] || ''));
-      return sortAsc ? x.localeCompare(y, 'zh') : y.localeCompare(x, 'zh');
-    });
-  }
+    (!q || hay(d).includes(q)));
 }
 function rowHtml(d, index){
   const id = Number(d.appid) || 0;
@@ -1127,7 +1165,11 @@ function renderLastSearch(){
   const el = $('lastSearch');
   const d = searchedId ? find(searchedId) : null;
   if (!d) { el.hidden = true; el.innerHTML = ''; return; }
-  const onPage = view.slice(page * size, page * size + size).some(x => String(x.appid) === searchedId);
+  let onPage = false;
+  const from = page * size, to = from + size;
+  for (let i = from; i < to && i < view.length; i++){
+    if (String(view[i].appid) === searchedId){ onPage = true; break; }
+  }
   el.hidden = false;
   el.innerHTML = '<span class="ls-k">上次搜索</span><b>' + esc(d.appid) + '</b>' +
     '<span class="ls-n">' + esc(origOf(d) || d.desired_name || '') + '</span>' +
@@ -1146,8 +1188,12 @@ function setEngine(v){
   engine = v;
   try { localStorage.setItem('searchEngine', v); } catch (e) {}
   $('engineSel').value = engine;
+  const label = engineLabel();
   document.querySelectorAll('[data-search]').forEach(b => {
-    b.title = '用' + engineLabel() + '搜索这款游戏';
+    const d = find(b.dataset.search);
+    const name = d ? (origOf(d) || b.dataset.search) : b.dataset.search;
+    b.title = '用' + label + '搜索这款游戏';
+    b.setAttribute('aria-label', '用' + label + '搜索 ' + name);
   });
   toast('搜索已切换为 ' + ENGINES[v].label);
 }
@@ -1163,6 +1209,13 @@ function clearDirty(){
   $('saveBtn').classList.remove('dirty');
   $('saveBtn').title = '保存台账到本地 SQLite（Ctrl+S）';
 }
+// 提交/清除后把焦点留在该行的输入框：连续改名时不用反复点回去
+function focusRowInput(id){
+  const el = document.querySelector('tr[data-id="' + Number(id) + '"] .ninput');
+  if (!el || el.disabled) return;
+  el.focus();
+  try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {}
+}
 function adoptRow(id){
   const d = find(id);
   if (!d) return;
@@ -1174,6 +1227,7 @@ function adoptRow(id){
   d.status = 'approved';
   d.applied = !!d.in_file;
   drafts.delete(String(id));
+  invalidateRow(d);
   markDirty();
   render();
   flashSummary();
@@ -1198,9 +1252,11 @@ function submitCustom(id){
   d.status = 'approved';
   d.applied = !!d.in_file;
   drafts.delete(String(id));
+  invalidateRow(d);
   markDirty();
   render();
   flashSummary();
+  focusRowInput(id);
   save(true).then(ok => toast(
     ok ? '已保存自定义名称「' + v + '」'
        : '已提交自定义名称「' + v + '」，保存失败，请点「保存台账」重试',
@@ -1217,20 +1273,39 @@ function revertRow(id){
   d.in_file = false;
   d.status = unapprovedStatus(d);
   drafts.delete(String(id));
+  invalidateRow(d);
   markDirty();
   render();
+  focusRowInput(id);
   save(true).then(ok => toast(
     ok ? '已清除自定义名称并取消批准（已保存）'
        : '已清除自定义名称并取消批准，保存失败，请点「保存台账」重试',
     ok ? 'ok' : 'err'));
 }
 // 项目自带确认弹窗：避免混用浏览器原生 confirm 的视觉体系。
+// Promise 版本让调用方可以 await 用户的决定；取消按钮 / ESC / 遮罩关闭都算「否」。
+let confirmResolve = null;
+function askConfirmAsync(title, body){
+  return new Promise(resolve => {
+    $('confirmTitle').textContent = title;
+    $('confirmBody').textContent = body;
+    const btn = $('confirmOk');
+    btn.onclick = () => {
+      const done = confirmResolve;
+      confirmResolve = null;
+      btn.onclick = null;
+      closeModal('confirmMask');
+      if (done) done(true);
+    };
+    confirmResolve = resolve;
+    openModal('confirmMask');
+  });
+}
+function cancelConfirm(){
+  closeModal('confirmMask');   // closeModal 内部会把未决的承诺结算为 false
+}
 function askConfirm(title, body, onOk){
-  $('confirmTitle').textContent = title;
-  $('confirmBody').textContent = body;
-  const btn = $('confirmOk');
-  btn.onclick = () => { closeModal('confirmMask'); onOk(); };
-  openModal('confirmMask');
+  askConfirmAsync(title, body).then(ok => { if (ok) onOk(); });
 }
 function approveVisible(on){
   if (!on) {
@@ -1269,6 +1344,7 @@ function doApproveVisible(on){
   });
   if (n) markDirty();
   drafts.clear();  // 批量改动覆盖当前筛选行，未提交草稿一并作废
+  if (n) view.forEach(invalidateRow);   // 批量改了状态/自定义名 → 搜索索引与排序缓存作废
   render();
   flashSummary();
   const summary = (on ? '采纳建议' : '取消批准') + '了 ' + n + ' 条' + (skipped ? '，跳过 ' + skipped + ' 条' : '');
@@ -1344,7 +1420,8 @@ function showLoadError(msg){
   toast(msg, 'err');
 }
 async function load(silent){
-  if (dirty && !confirm('有未保存的修改，确定刷新吗？')) return;
+  if (dirty && !await askConfirmAsync('放弃未保存的修改？',
+      '当前有未保存的修改，刷新会丢弃这些改动。是否继续刷新？')) return;
   renderSkeleton();
   let r;
   try { r = await fetch('/api/plan'); }
@@ -1358,6 +1435,7 @@ async function load(silent){
   const data = await readJson(r);
   if (!data) return;
   rows = data;
+  sortedSig = '';   // 换了一批数据 → 有序缓存作废
   page = 0;
   render();
   clearDirty();
@@ -1398,10 +1476,34 @@ function openModal(id){
   const target = visible.find(el => el.tagName === 'BUTTON') || visible[0];
   if (target) target.focus();
 }
+// 弹窗内的焦点循环：Tab 不该跑到背景上（背景虽已 inert，仍要把焦点留在弹窗内）
+function trapTab(e){
+  const mask = document.querySelector('.mask.show');
+  if (!mask) return;
+  const items = Array.from(mask.querySelectorAll(
+    'button, input, select, a[href], [tabindex]:not([tabindex="-1"])'))
+    .filter(el => !el.disabled && el.offsetParent !== null);
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  const active = document.activeElement;
+  if (!mask.contains(active)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+    return;
+  }
+  if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+}
 function closeModal(id){
   const mask = $(id);
   if (!mask || !mask.classList.contains('show')) return;
   mask.classList.remove('show');
+  if (id === 'confirmMask' && confirmResolve){
+    const done = confirmResolve;
+    confirmResolve = null;
+    $('confirmOk').onclick = null;
+    done(false);
+  }
   if (document.querySelector('.mask.show')) return;
   document.body.classList.remove('modal-open');
   $('main').inert = false;
@@ -1468,7 +1570,8 @@ async function doSync(){
   const btn = $('syncBtn');
   if (btn.disabled) return;
   const running = !!window._steamRunning;
-  if (running && !confirm('Steam 正在运行。同步将先优雅关闭 Steam，写入后自动重启。\n请确认云存档已同步完毕。是否继续？')) return;
+  if (running && !await askConfirmAsync('Steam 正在运行',
+      '同步将先优雅关闭 Steam，写入后自动重启。\n请确认云存档已同步完毕。是否继续？')) return;
   toast('检查待同步项…');
   btn.disabled = true;
   try {
@@ -1551,7 +1654,8 @@ function closeRestore(){ closeModal('restoreMask'); }
 async function doRestore(){
   const name = $('rSelect').value;
   if (!name) return;
-  if (!confirm('确定用备份 ' + name + ' 覆盖当前分片？')) return;
+  if (!await askConfirmAsync('确认恢复',
+      '确定用备份 ' + name + ' 覆盖当前分片？')) return;
   closeRestore();
   toast('恢复中…');
   let r, j;
@@ -1582,8 +1686,10 @@ async function loadStatus(){
   }
 }
 async function quitServer(){
-  if (dirty && !confirm('还有未保存的修改，退出后会丢失。确定退出？')) return;
-  if (!confirm('退出后将停止本地服务，需要重新双击启动器才能再次打开。继续？')) return;
+  const body = dirty
+    ? '还有未保存的修改，退出后会丢失。\n退出后将停止本地服务，需要重新双击启动器才能再次打开。是否继续？'
+    : '退出后将停止本地服务，需要重新双击启动器才能再次打开。是否继续？';
+  if (!await askConfirmAsync('退出服务', body)) return;
   try {
     const r = await fetch('/api/shutdown', {method:'POST'});
     const j = await r.json().catch(() => ({}));
@@ -1663,13 +1769,19 @@ function bind(){
       $('q').focus();
     }
     if (e.key === 'Escape') {
-      closeApply(); closeRestore(); closeTasks();
+      closeApply(); closeRestore(); closeTasks(); cancelConfirm();
     }
+    if (e.key === 'Tab') trapTab(e);
   });
   window.addEventListener('beforeunload', e => {
     if (dirty) { e.preventDefault(); e.returnValue = ''; }
   });
-  window.addEventListener('resize', moveInk);
+  // resize 期间 moveInk 会反复读写布局，用 rAF 合并成一帧一次
+  let inkRaf = 0;
+  window.addEventListener('resize', () => {
+    if (inkRaf) return;
+    inkRaf = requestAnimationFrame(() => { inkRaf = 0; moveInk(); });
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStatus(); });
 }
 function boot(){
