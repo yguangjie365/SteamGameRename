@@ -235,10 +235,10 @@ button,a,input,select{touch-action:manipulation}
   transition:background .2s var(--ease)}
 .metric + .metric{border-left:1px solid var(--line)}
 .metric:hover{background:var(--wash-1)}
-.metric .k{font-size:10.5px;color:var(--muted);letter-spacing:.06em;white-space:nowrap}
+.metric .k{font-size:11.5px;color:var(--muted);letter-spacing:.01em;white-space:nowrap}
 .metric .v{font-size:clamp(25px,2.4vw,35px);line-height:1;font-weight:600;letter-spacing:-.03em;
   font-variant-numeric:tabular-nums;color:var(--tone,var(--text));transition:color .2s}
-.metric .h{font:500 10px/1.4 var(--mono);letter-spacing:.08em;color:var(--faint);white-space:nowrap}
+.metric .h{font:500 10.5px/1.4 var(--font);letter-spacing:.01em;color:var(--faint);white-space:nowrap}
 .metric[data-tone="green"]{--tone:var(--green-ink)}
 .metric[data-tone="blue"]{--tone:var(--accent-2)}
 .metric[data-tone="amber"]{--tone:var(--amber-ink)}
@@ -296,7 +296,7 @@ button,a,input,select{touch-action:manipulation}
 .lastsearch{display:inline-flex;align-items:center;gap:7px;padding:4px 9px;border-radius:4px;
   border:1px solid var(--amber-line);background:var(--amber-wash);color:var(--amber-ink);
   font-size:11px;white-space:nowrap}
-.lastsearch .ls-k{font:500 10px/1.5 var(--mono);letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
+.lastsearch .ls-k{font:500 10.5px/1.5 var(--font);letter-spacing:.02em;color:var(--muted)}
 .lastsearch b{font-family:var(--mono);font-weight:600;color:var(--amber-bright)}
 .lastsearch .ls-n{max-width:170px;overflow:hidden;text-overflow:ellipsis}
 .lastsearch .lnk{color:var(--amber-bright);border-bottom-color:var(--amber-line)}
@@ -312,7 +312,7 @@ thead th{
   position:sticky;top:var(--rail-h);z-index:20;padding:13px 12px;text-align:left;
   border-bottom:1px solid var(--line-2);background:var(--glass-strong);
   backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
-  font:600 10px/1 var(--font);letter-spacing:.14em;color:var(--faint);text-transform:uppercase;
+  font:600 11.5px/1.25 var(--font);letter-spacing:.02em;color:var(--muted);
   cursor:pointer;user-select:none;white-space:nowrap;transition:color .18s}
 thead th:hover{color:var(--text-2)}
 thead th .ar{display:inline-block;width:10px;margin-left:5px;color:var(--accent);
@@ -334,8 +334,8 @@ tbody tr:last-child td{border-bottom:none}
 tbody.intro tr{animation:rise .44s var(--ease) backwards;animation-delay:calc(var(--i,0) * 14ms)}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
-.ttag{display:inline-flex;align-items:center;gap:6px;font:600 10px/1 var(--mono);
-  letter-spacing:.11em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+.ttag{display:inline-flex;align-items:center;gap:6px;font:600 11px/1.2 var(--font);
+  letter-spacing:.02em;color:var(--muted);white-space:nowrap}
 .ttag::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--tone,var(--muted))}
 .t-game{--tone:var(--green)}
 .t-music{--tone:var(--violet)}
@@ -405,8 +405,8 @@ tr:hover .mini.submit,tr:hover .mini.revert,.mini.submit:focus-visible,.mini.rev
 /* pager */
 .pager{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;
   padding:16px 0 0;border-top:1px solid var(--line);margin-top:2px}
-.pinfo{display:flex;align-items:baseline;gap:12px;font:500 10.5px/1 var(--mono);
-  letter-spacing:.08em;color:var(--faint);text-transform:uppercase}
+.pinfo{display:flex;align-items:baseline;gap:12px;font:500 11px/1 var(--font);
+  letter-spacing:.02em;color:var(--faint)}
 .pinfo b{color:var(--text-2);font-weight:600;font-family:var(--font);font-size:12px;letter-spacing:0}
 .pbtns{display:flex;align-items:center;gap:2px}
 .pbtn{height:28px;padding:0 10px;border:1px solid transparent;border-radius:5px;background:none;
@@ -417,7 +417,7 @@ tr:hover .mini.submit,tr:hover .mini.revert,.mini.submit:focus-visible,.mini.rev
 /* footer */
 .foot{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
   margin-top:34px;padding-top:18px;border-top:1px solid var(--line);
-  font:500 10px/1.6 var(--mono);letter-spacing:.1em;color:var(--faint);text-transform:uppercase}
+  font:500 10.5px/1.7 var(--font);letter-spacing:.02em;color:var(--faint)}
 
 /* ---------------------------------------------------------------- toast */
 .toast{position:fixed;right:22px;bottom:22px;z-index:120;display:flex;flex-direction:column;gap:8px;
@@ -446,7 +446,6 @@ tr:hover .mini.submit,tr:hover .mini.revert,.mini.submit:focus-visible,.mini.rev
   overscroll-behavior:contain;
   animation:sheet-in .22s var(--ease)}
 @keyframes sheet-in{from{opacity:0;transform:translateY(8px) scale(.992)}to{opacity:1;transform:none}}
-.sheet .eyebrow{margin-bottom:12px}
 .sheet h2{margin:0 0 10px;font-size:19px;font-weight:600;letter-spacing:-.02em}
 .sheet p{margin:8px 0;color:var(--muted);font-size:12.5px;line-height:1.72}
 .sheet p b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
@@ -750,7 +749,6 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
 <!-- 应用写入 -->
 <div class="mask" id="applyMask" role="dialog" aria-modal="true" aria-labelledby="applyTitle">
   <div class="sheet">
-    <p class="eyebrow">Write To Cache</p>
     <h2 id="applyTitle">应用写入</h2>
     <p>将把 <b id="applyCount">0</b> 条已批准的名称写入 Steam 分片文件。</p>
     <p class="warn" id="applyWarn">写入前请完全关闭 Steam 客户端（含托盘图标）。</p>
@@ -770,7 +768,6 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
 <!-- 通用确认 -->
 <div class="mask" id="confirmMask" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
   <div class="sheet">
-    <p class="eyebrow">Confirm</p>
     <h2 id="confirmTitle">确认操作</h2>
     <p id="confirmBody"></p>
     <div class="sheet-actions">
@@ -783,7 +780,6 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
 <!-- 恢复备份 -->
 <div class="mask" id="restoreMask" role="dialog" aria-modal="true" aria-labelledby="restoreTitle">
   <div class="sheet">
-    <p class="eyebrow">Restore Point</p>
     <h2 id="restoreTitle">从备份恢复</h2>
     <p class="warn">恢复会用备份中的分片覆盖当前 APPCache\APPInfo，请先关闭 Steam。</p>
     <p><select id="rSelect" aria-label="选择备份"></select></p>
@@ -798,7 +794,6 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
 <!-- 联网词库 -->
 <div class="mask" id="taskMask" role="dialog" aria-modal="true" aria-labelledby="taskTitle">
   <div class="sheet">
-    <p class="eyebrow">Game Database</p>
     <h2 id="taskTitle">更新游戏信息库</h2>
     <p class="hint">从 GitHub 下载 gamedb.db 并合并：新 AppID 与英文名以远端为准，你手工编辑的中文名（name_cn）不会被覆盖。不影响已批准的名称，也不写入 Steam 分片。</p>
     <div class="task-row">
@@ -891,10 +886,13 @@ function readJson(r){
   return r.json().catch(() => { toast('服务无响应，请查看启动器窗口是否还在运行', 'err'); return null; });
 }
 function toast(msg, type){
+  const box = $('toast');
+  // 连续采纳/提交会瞬间堆叠多条，旧消息先移除，避免遮挡表格右下方
+  while (box.children.length >= 4) box.firstElementChild.remove();
   const el = document.createElement('div');
   if (type === 'err') el.className = 'err';
   el.textContent = msg;
-  $('toast').appendChild(el);
+  box.appendChild(el);
   setTimeout(() => {
     el.classList.add('out');
     el.addEventListener('transitionend', () => el.remove(), { once: true });
@@ -1102,9 +1100,15 @@ function renderRows(){
   const start = page * size;
   const slice = view.slice(start, start + size);
   if (!slice.length) {
+    // 空状态要说清「为什么空」：搜索词 / 筛选条件 / 台账本身为空，并只在有筛选时给清除入口
+    const q = $('q').value.trim();
+    const filtered = !!q || !!status || !!$('typeFilter').value;
+    const why = q ? '没有匹配「' + esc(q) + '」的记录'
+      : (filtered ? '当前筛选条件下没有记录' : '台账里还没有记录');
     tbody.innerHTML = '<tr><td colspan="7"><div class="empty">' +
-      '<div class="glyph">∅</div><p>没有符合条件的记录</p>' +
-      '<button class="pbtn" type="button" onclick="clearFilters()">清除筛选</button></div></td></tr>';
+      '<div class="glyph">∅</div><p>' + why + '</p>' +
+      (filtered ? '<button class="pbtn" type="button" onclick="clearFilters()">清除筛选</button>' : '') +
+      '</div></td></tr>';
     return;
   }
   tbody.innerHTML = slice.map((d, i) => rowHtml(d, i)).join('');
@@ -1466,6 +1470,13 @@ async function save(silent){
 
 /* ------------------------------------------------------------ modal focus */
 let lastFocus = null;
+// 最上层的弹窗：确认框 z-index 最高（110），其余按 DOM 顺序取最后一个。
+// Escape 与 Tab 焦点循环都必须针对它——否则叠层时会把下层弹窗一起关掉。
+function topModal(){
+  const open = Array.from(document.querySelectorAll('.mask.show'));
+  if (!open.length) return null;
+  return open.find(m => m.id === 'confirmMask') || open[open.length - 1];
+}
 function openModal(id){
   if (!lastFocus) lastFocus = document.activeElement;
   $(id).classList.add('show');
@@ -1482,7 +1493,7 @@ function openModal(id){
 }
 // 弹窗内的焦点循环：Tab 不该跑到背景上（背景虽已 inert，仍要把焦点留在弹窗内）
 function trapTab(e){
-  const mask = document.querySelector('.mask.show');
+  const mask = topModal();
   if (!mask) return;
   const items = Array.from(mask.querySelectorAll(
     'button, input, select, a[href], [tabindex]:not([tabindex="-1"])'))
@@ -1773,7 +1784,8 @@ function bind(){
       $('q').focus();
     }
     if (e.key === 'Escape') {
-      closeApply(); closeRestore(); closeTasks(); cancelConfirm();
+      const top = topModal();
+      if (top) closeModal(top.id);   // 只关最上层：确认框叠在别的弹窗上时，下层应保持打开
     }
     if (e.key === 'Tab') trapTab(e);
   });
