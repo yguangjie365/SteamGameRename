@@ -76,22 +76,32 @@ def connect(path: str | Path) -> sqlite3.Connection:
         )
     if target.name == DB_NAME:
         _migrate_legacy_filename(target.parent, target)
+    conn = None
     try:
         conn = sqlite3.connect(str(target), timeout=10)
-    except sqlite3.OperationalError as exc:
+        conn.row_factory = sqlite3.Row
+        # PRAGMA 在只读库上也会失败（尝试写 WAL 日志）；必须与建表一起兜住，
+        # 否则连接会泄漏且用户只看到 SQLite 的英文原文。
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=FULL")
+        # 只有库还没建表时才执行 schema：executescript 每次约 5ms，而 replan 会多次
+        # connect，热路径上这笔开销比它守护的东西还贵。
+        try:
+            conn.execute("SELECT 1 FROM meta LIMIT 1").fetchone()
+        except sqlite3.OperationalError:
+            conn.executescript(_SCHEMA)
+    except sqlite3.Error as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
         raise ValueError(
             f"无法打开数据库 {target}：{exc}。"
-            "请确认配置目录存在且可写；若数据库丢失，请从 migration-backups 恢复。"
+            "数据库初始化失败，请确认程序目录可写"
+            "（不要放在 Program Files 等只读位置）；"
+            "若数据库丢失，请从 migration-backups 恢复。"
         ) from exc
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=FULL")
-    # 只有库还没建表时才执行 schema：executescript 每次约 5ms，而 replan 会多次
-    # connect，热路径上这笔开销比它守护的东西还贵。
-    try:
-        conn.execute("SELECT 1 FROM meta LIMIT 1").fetchone()
-    except sqlite3.OperationalError:
-        conn.executescript(_SCHEMA)
     return conn
 def _get_meta(conn: sqlite3.Connection, key: str) -> str | None:
     row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()

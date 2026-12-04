@@ -3096,5 +3096,92 @@ class Review20261204Tests(unittest.TestCase):
         )
 
 
+class Review20261204RerunTests(unittest.TestCase):
+    """复审报告 review-dff01d4d 的 4 项回归测试。"""
+
+    def test_port_bounds_never_overflow(self):
+        import socket
+
+        import run as rd
+
+        self.assertIsNone(rd.normalize_port(70000))
+        self.assertIsNone(rd.normalize_port("8800"))
+        self.assertIsNone(rd.normalize_port(True))
+        self.assertEqual(rd.normalize_port(8800), 8800)
+        self.assertFalse(rd.port_free(70000), "越界端口应返回不可用而不是抛异常")
+        try:
+            sock = socket.socket()
+            sock.bind(("127.0.0.1", 65535))
+            sock.listen(1)
+        except OSError:
+            self.skipTest("65535 端口已被占用")
+        try:
+            self.assertIsNone(
+                rd.pick_port(65535, {}),
+                "65535 被占用且无后续合法候选时应返回 None，而不是 OverflowError",
+            )
+        finally:
+            sock.close()
+
+    def test_cli_prefers_vendored_click(self):
+        import cli
+
+        text = Path(cli.__file__).read_text(encoding="utf-8")
+        self.assertLess(
+            text.index("from typer._click.exceptions import UsageError"),
+            text.index("from click import UsageError"),
+            "必须优先使用 typer 内置异常类，否则外部 click 环境会漏捕获",
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "需要 Node 执行前端 JS")
+    def test_bulk_keeps_unrelated_drafts(self):
+        import subprocess
+
+        page = (ROOT / "src" / "web" / "index.html").read_text(encoding="utf-8")
+        start = page.index("function doApproveVisible(")
+        snippet = page[start:page.index("function setStatus(")]
+        js = (
+            "var view = [{appid:1,status:'unsupported'}];\n"
+            "var drafts = new Map([['999','草稿A'],['888','草稿B']]);\n"
+            "var dirtyMarks = 0;\n"
+            "function markDirty(){dirtyMarks++}\n"
+            "function render(){}\n"
+            "function flashSummary(){}\n"
+            "function save(){return Promise.resolve(true)}\n"
+            "function toast(){}\n"
+            "function invalidateRow(d){}\n"
+            "function unapprovedStatus(){return 'suggested'}\n"
+            + snippet +
+            "\ndoApproveVisible(true);\n"
+            "console.log('none', drafts.size, dirtyMarks);\n"
+            "view = [{appid:999,status:'suggested',base_name:'建议',"
+            "custom_name:'',approved:false,desired_name:'',in_file:false}];\n"
+            "drafts = new Map([['999','草稿A'],['888','草稿B']]);\n"
+            "dirtyMarks = 0;\n"
+            "doApproveVisible(true);\n"
+            "console.log('changed', drafts.size, drafts.has('999'),"
+            "drafts.has('888'), dirtyMarks);\n"
+        )
+        proc = subprocess.run(["node", "-e", js], capture_output=True,
+                              text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip().splitlines(),
+                         ["none 2 0", "changed 1 false true 1"], proc.stdout)
+
+    def test_db_connect_closes_on_pragma_failure(self):
+        import db as dbmod
+
+        conn = mock.MagicMock()
+        conn.execute.side_effect = sqlite3.OperationalError(
+            "attempt to write a readonly database"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(dbmod.sqlite3, "connect", return_value=conn):
+                with self.assertRaises(ValueError) as ctx:
+                    dbmod.connect(Path(tmp) / "test-local.db")
+        self.assertIn("可写", str(ctx.exception))
+        conn.close.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

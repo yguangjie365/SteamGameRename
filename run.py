@@ -148,6 +148,13 @@ def tray_image():
 
 
 # ------------------------------------------------------------- settings guard
+def normalize_port(value) -> int | None:
+    """只接受 1-65535 的整数端口；None / bool / 越界值统一视为无效。"""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 1 <= value <= 65535 else None
+
+
 def sanitize_settings(settings: dict) -> dict:
     """只保留类型合法的 launcher.json 字段，损坏值回退默认。
 
@@ -156,8 +163,7 @@ def sanitize_settings(settings: dict) -> dict:
     会抛 TypeError。损坏配置不应让启动器在窗口一闪后直接退出。
     """
     cleaned = dict(settings)
-    port = cleaned.get("port")
-    if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
+    if normalize_port(cleaned.get("port")) is None:
         cleaned.pop("port", None)
     steam = cleaned.get("steam_dir")
     if steam is not None and not isinstance(steam, str):
@@ -185,17 +191,23 @@ def port_free(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         try:
             sock.bind(("127.0.0.1", port))
-        except OSError:
+        except (OSError, OverflowError):
+            # socket.bind 对越界端口抛 OverflowError（不是 OSError）
             return False
     return True
 
 
 def pick_port(preferred: int, settings: dict) -> int | None:
-    candidates = [preferred]
-    saved = settings.get("port")
-    if isinstance(saved, int) and saved not in candidates:
+    # 即便调用方传入越界值（命令行 --port 或旧配置），也只尝试合法端口
+    start = normalize_port(preferred)
+    if start is None:
+        start = DEFAULT_PORT
+    candidates = [start]
+    saved = normalize_port(settings.get("port"))
+    if saved is not None and saved not in candidates:
         candidates.append(saved)
-    candidates.extend(p for p in range(preferred, preferred + PORT_TRIES))
+    end = min(65535, start + PORT_TRIES - 1)
+    candidates.extend(p for p in range(start, end + 1))
     seen: set[int] = set()
     for port in candidates:
         if port in seen:
@@ -266,7 +278,8 @@ def main(argv: list[str] | None = None) -> int:
         instance_lock = _acquire_instance_lock()
         if instance_lock is None:
             running = find_running(
-                args.port or DEFAULT_PORT, sanitize_settings(load_settings())
+                normalize_port(args.port) or DEFAULT_PORT,
+                sanitize_settings(load_settings()),
             )
             url = f"http://127.0.0.1:{running}/" if running else "已有的 SteamGameRename 实例"
             print(f"编辑器已在运行：{url}")
@@ -275,7 +288,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     settings = sanitize_settings(load_settings())
-    preferred = args.port or settings.get("port") or DEFAULT_PORT
+    preferred = (
+        normalize_port(args.port)
+        or normalize_port(settings.get("port"))
+        or DEFAULT_PORT
+    )
 
     running = None if args.force_new else find_running(preferred, settings)
     if running is not None:

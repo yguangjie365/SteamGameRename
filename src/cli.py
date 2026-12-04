@@ -12,11 +12,12 @@ from rich.console import Console
 from rich.table import Table
 
 try:
+    # typer >= 0.29 内置 vendored click，必须优先——实际抛出的异常来自这里；
+    # 若先导入外部 click，即便环境里装了它，except 也捕获不到 vendored 异常。
+    from typer._click.exceptions import UsageError as _UsageError
+except ImportError:
     # typer < 0.29 依赖外部 click
     from click import UsageError as _UsageError
-except ImportError:
-    # typer >= 0.29 内置 vendored click，不再有外部 click 依赖
-    from typer._click.exceptions import UsageError as _UsageError
 
 import db as dbmod
 from steam_locator import detect_steam_dir, load_settings

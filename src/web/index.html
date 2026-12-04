@@ -1333,6 +1333,7 @@ function approveVisible(on){
 }
 function doApproveVisible(on){
   let n = 0, skipped = 0;
+  const changedIds = [];   // 只记录本次真正改动的行，用于精确清理草稿
   view.forEach(d => {
     if (d.status === 'unsupported') { skipped++; return; }
     if (on) {
@@ -1345,17 +1346,23 @@ function doApproveVisible(on){
         d.status = 'approved';
         d.applied = !!d.in_file;
         n++;
+        changedIds.push(String(d.appid));
       }
     } else if (d.approved) {
       d.approved = false;
       d.status = unapprovedStatus(d);
       d.applied = false;
       n++;
+      changedIds.push(String(d.appid));
     }
   });
-  if (n) markDirty();
-  drafts.clear();  // 批量改动覆盖当前筛选行，未提交草稿一并作废
-  if (n) view.forEach(invalidateRow);   // 批量改了状态/自定义名 → 搜索索引与排序缓存作废
+  if (n) {
+    markDirty();
+    // 无改动（n=0）时草稿必须原样保留；有改动也只清理被覆盖的行，
+    // 其他行未提交的输入不应被批量操作连带丢弃。
+    changedIds.forEach(id => drafts.delete(id));
+    view.forEach(invalidateRow);   // 批量改了状态/自定义名 → 搜索索引与排序缓存作废
+  }
   render();
   flashSummary();
   const summary = (on ? '采纳建议' : '取消批准') + '了 ' + n + ' 条' + (skipped ? '，跳过 ' + skipped + ' 条' : '');
