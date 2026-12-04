@@ -435,6 +435,10 @@ tr:hover .mini.submit,tr:hover .mini.revert,.mini.submit:focus-visible,.mini.rev
 .mask{position:fixed;inset:0;z-index:100;display:none;place-items:center;padding:18px;
   background:var(--mask);backdrop-filter:blur(14px) saturate(.9);overscroll-behavior:contain}
 .mask.show{display:grid}
+/* 确认框会叠在别的弹窗之上（恢复备份 → 确认恢复）。所有 .mask 的 z-index 相同，
+   靠 DOM 顺序决定层级，而 confirmMask 在 restoreMask 之前 → 确认框被盖住，
+   按钮点不到。确认框必须始终压过其他弹窗（仍低于 toast 与 .halt）。 */
+#confirmMask{z-index:110}
 .sheet{width:min(520px,100%);max-height:calc(100vh - 36px);overflow:auto;
   padding:25px 26px 22px;border-radius:15px;border:1px solid var(--line-2);
   background:var(--sheet-bg);
