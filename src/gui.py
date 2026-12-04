@@ -247,18 +247,39 @@ def make_handler(
                 "application/json; charset=utf-8",
             )
 
-        def _read_json(self) -> dict | None:
+        def _consume_body(self) -> bool:
+            """读入并缓存请求体，返回 False 表示已发出错误响应。
+
+            Windows 下若关闭连接时接收缓冲区仍有未读字节，TCP RST 会让客户端
+            丢掉服务端已经写出的响应（写入成功却显示失败）。因此所有 POST
+            在路由前统一消费请求体，_read_json 只从缓存解析。
+            """
+            self._body_raw = b""
             raw_length = self.headers.get("Content-Length", "0")
             try:
                 length = int(raw_length)
             except (TypeError, ValueError):
                 self._json(400, {"error": "Content-Length 不是合法数字"})
-                return None
-            if length <= 0 or length > 5_000_000:
+                return False
+            if length < 0 or length > 5_000_000:
+                self._json(400, {"error": "invalid content length"})
+                return False
+            if length:
+                self._body_raw = self.rfile.read(length)
+            return True
+
+        def _read_json(self) -> dict | None:
+            raw = getattr(self, "_body_raw", None)
+            if raw is None:
+                # 兼容未经 _handle_post 入口的调用方
+                if not self._consume_body():
+                    return None
+                raw = self._body_raw
+            if not raw:
                 self._json(400, {"error": "invalid content length"})
                 return None
             try:
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                payload = json.loads(raw.decode("utf-8"))
             except (json.JSONDecodeError, UnicodeDecodeError):
                 self._json(400, {"error": "invalid JSON"})
                 return None
@@ -268,6 +289,10 @@ def make_handler(
             return payload
 
         def _handle_post(self) -> None:
+            # 必须在所有响应分支之前消费请求体（含 403 / 404），否则 Windows
+            # 上残留字节会让 RST 吞掉响应；5MB 上限沿用既有策略。
+            if not self._consume_body():
+                return
             if not self._check_origin():
                 return
             path = urlparse(self.path).path
@@ -362,12 +387,8 @@ def make_handler(
             if path == "/api/sync":
                 # 兼容旧前端的无请求体 POST；新前端可传 {"auto_restart": true}
                 body: dict | None = {}
-                try:
-                    if int(self.headers.get("Content-Length", "0")) > 0:
-                        body = self._read_json()
-                except (TypeError, ValueError):
-                    self._json(400, {"error": "invalid content length"})
-                    return
+                if self._body_raw:
+                    body = self._read_json()
                 if body is None:
                     return
                 auto_restart = body.get("auto_restart", False)

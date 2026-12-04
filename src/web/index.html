@@ -1042,6 +1042,9 @@ function compute(){
 }
 function rowHtml(d, index){
   const id = Number(d.appid) || 0;
+  // drafts 的写入端用 tr.dataset.id（字符串），读取端必须同类型；
+  // Map 按引用/类型严格比较，数字键永远命不中字符串键。
+  const draftKey = String(d.appid);
   const type = d.app_type || 'other';
   const blocked = d.status === 'unsupported';
   const adopted = d.approved && !d.custom_name && d.desired_name === d.base_name;
@@ -1070,14 +1073,14 @@ function rowHtml(d, index){
       (esc(d.base_name) || '<span class="none">—</span>') + '</span>' +
       '<button class="adopt' + (adopted ? ' on' : '') + '" type="button"' + (blocked || !d.base_name ? ' disabled' : '') +
       ' onclick="adoptRow(' + id + ')">' + (adopted ? '已采纳' : '采纳') + '</button></div></td>' +
-    '<td><div class="cell-custom"><input class="ninput' + (drafts.has(id) ? ' draft' : '') + '" value="' + esc(drafts.has(id) ? drafts.get(id) : d.custom_name) + '"' +
+    '<td><div class="cell-custom"><input class="ninput' + (drafts.has(draftKey) ? ' draft' : '') + '" value="' + esc(drafts.has(draftKey) ? drafts.get(draftKey) : d.custom_name) + '"' +
       ' placeholder="' + (blocked ? '该条目无名称字段' : '') + '"' +
       ' aria-label="AppID ' + id + ' 自定义名称"' +
       ' title="' + esc(blocked ? (d.note || '该条目在 Steam 数据中没有名称字段') : '输入后点击提交或按 Enter') + '"' +
       (blocked ? ' disabled' : ' onkeydown="if(event.key===\'Enter\'){event.preventDefault();submitCustom(' + id + ')}"') + '>' +
       '<button class="mini submit" type="button"' + (blocked ? ' disabled' : '') + ' onclick="submitCustom(' + id + ')">提交</button>' +
       '<button class="mini revert' + (d.custom_name ? ' show' : '') + '" type="button" aria-label="清除自定义名称并取消批准" title="清除自定义名称并取消批准"' +
-      ' onclick="revertRow(' + id + ')">↺</button>' +
+      ' onclick="revertRow(' + id + ')">↺</button></div></td>' +
     '<td><span class="st s-' + statusClass(d) + '" title="' + esc(sourceTitle) + '">' + statusLabel(d) + '</span></td>' +
     '</tr>';
 }

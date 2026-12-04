@@ -147,6 +147,24 @@ def tray_image():
     return image
 
 
+# ------------------------------------------------------------- settings guard
+def sanitize_settings(settings: dict) -> dict:
+    """只保留类型合法的 launcher.json 字段，损坏值回退默认。
+
+    port 必须是 1-65535 的整数（bool 是 int 子类，需单独排除）；
+    steam_dir 必须是字符串或缺失，否则 detect_steam_dir 里的 Path()
+    会抛 TypeError。损坏配置不应让启动器在窗口一闪后直接退出。
+    """
+    cleaned = dict(settings)
+    port = cleaned.get("port")
+    if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
+        cleaned.pop("port", None)
+    steam = cleaned.get("steam_dir")
+    if steam is not None and not isinstance(steam, str):
+        cleaned.pop("steam_dir", None)
+    return cleaned
+
+
 # ------------------------------------------------------------- ports/http
 def probe(port: int) -> dict | None:
     url = f"http://127.0.0.1:{port}/api/status"
@@ -247,14 +265,16 @@ def main(argv: list[str] | None = None) -> int:
     if not args.force_new:
         instance_lock = _acquire_instance_lock()
         if instance_lock is None:
-            running = find_running(args.port or DEFAULT_PORT, load_settings())
+            running = find_running(
+                args.port or DEFAULT_PORT, sanitize_settings(load_settings())
+            )
             url = f"http://127.0.0.1:{running}/" if running else "已有的 SteamGameRename 实例"
             print(f"编辑器已在运行：{url}")
             if running and not args.no_browser:
                 _open(url)
             return 0
 
-    settings = load_settings()
+    settings = sanitize_settings(load_settings())
     preferred = args.port or settings.get("port") or DEFAULT_PORT
 
     running = None if args.force_new else find_running(preferred, settings)

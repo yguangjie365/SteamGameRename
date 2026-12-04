@@ -11,6 +11,13 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+try:
+    # typer < 0.29 依赖外部 click
+    from click import UsageError as _UsageError
+except ImportError:
+    # typer >= 0.29 内置 vendored click，不再有外部 click 依赖
+    from typer._click.exceptions import UsageError as _UsageError
+
 import db as dbmod
 from steam_locator import detect_steam_dir, load_settings
 
@@ -348,7 +355,8 @@ def restore(
 @app.command()
 def backups(ctx: typer.Context) -> None:
     """列出可用备份（新的在前）。"""
-    _, _, backup_root = _context(ctx)
+    # 纯备份目录操作，不需要 Steam：无 Steam 的机器上也应能查看备份
+    backup_root = Path(ctx.obj["backup_root"])
     items = list_backups(backup_root)
     if not items:
         console.print(f"{backup_root} 下没有可用备份")
@@ -371,7 +379,8 @@ def prune_backups_cmd(
     keep: int = typer.Option(8, "--keep", help="保留最新的份数"),
 ) -> None:
     """删除较旧的备份，只保留最近 N 份。"""
-    _, _, backup_root = _context(ctx)
+    # 同 backups：只依赖 backup_root，不要求 Steam 目录
+    backup_root = Path(ctx.obj["backup_root"])
     removed = prune_backups(backup_root, keep)
     if not removed:
         console.print(f"无需清理（保留 {keep} 份即可）")
@@ -511,6 +520,11 @@ def main(argv: list[str] | None = None) -> int:
     except typer.BadParameter as exc:
         console.print(f"[red]错误: {exc}[/red]")
         return 1
+    except _UsageError as exc:
+        # --nope → NoSuchOption；无子命令 → NoArgsIsHelpError。
+        # 这些此前会逃逸成 Python traceback；CLI 用法错误统一用退出码 2。
+        console.print(f"[red]错误: {exc}[/red]")
+        return 2
     except (BackupError, ValueError, FileNotFoundError, OSError) as exc:
         console.print(f"[red]错误: {exc}[/red]")
         return 1

@@ -2837,10 +2837,6 @@ class WebEditorTests(unittest.TestCase):
                 server.server_close()
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class GamedbDownloadTests(unittest.TestCase):
     def test_download_and_merge_preserves_local_edits(self):
         """下载合并：新 AppID 插入、name 以远端为准、本地 name_cn 编辑保留。"""
@@ -2972,3 +2968,133 @@ class GamedbDownloadTests(unittest.TestCase):
                 gamedbmod.download_and_merge(target, url="http://mirror.test/bad")
         self.assertFalse(target.exists(), "校验失败不得落地覆盖")
         bad.unlink(missing_ok=True)
+
+
+class Review20261204Tests(unittest.TestCase):
+    """审查报告 review-7d971b95 的回归测试（7 项问题逐条锁定）。"""
+
+    @unittest.skipUnless(shutil.which("node"), "需要 Node 执行前端 JS")
+    def test_draft_key_and_cell_closing(self):
+        """草稿键必须与写入端同为字符串；自定义单元格必须显式闭合。"""
+        import subprocess
+
+        page = (ROOT / "src" / "web" / "index.html").read_text(encoding="utf-8")
+        start = page.index("function rowHtml(")
+        snippet = page[start:page.index("function renderPager(")]
+        js = (
+            "const esc = s => String(s == null ? '' : s);\n"
+            "const LABELS = {game:'游戏'};\n"
+            "const SOURCE_LABEL = {};\n"
+            "const origOf = d => String((d && d.original_name) || '');\n"
+            "const drafts = new Map([['588650','草稿名']]);\n"
+            "const searchedId = '';\n"
+            "const engineLabel = () => 'Bing AI';\n"
+            "const statusLabel = () => '待采纳';\n"
+            "const statusClass = () => 'suggested';\n"
+            + snippet +
+            "\nconst h = rowHtml({appid:'588650', app_type:'game',"
+            "original_name:'Dead Cells', base_name:'死亡细胞',"
+            "custom_name:'', status:'suggested'}, 0);\n"
+            "console.log(h.includes('value=\"草稿名\"'));\n"
+            "console.log(h.includes('ninput draft'));\n"
+            "console.log((h.match(/<td/g) || []).length);\n"
+            "console.log((h.match(/<\\/td>/g) || []).length);\n"
+        )
+        proc = subprocess.run(["node", "-e", js], capture_output=True,
+                              text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip().splitlines(),
+                         ["true", "true", "7", "7"], proc.stdout)
+
+    def test_post_body_is_consumed_even_on_404(self):
+        """POST 必须在所有响应分支前消费请求体，否则 Windows RST 会吞掉响应。"""
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        import gui
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config"
+            cfg.mkdir()
+            shutil.copy(ROOT / "src" / "defaults" / "names.json", cfg / "names.json")
+            handler = gui.make_handler(tmp, cfg, Path(tmp) / "backups")
+            server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            handler_cls = server.RequestHandlerClass
+            original_consume = handler_cls._consume_body
+            calls = []
+
+            def spy_consume(handler_self):
+                calls.append(1)
+                return original_consume(handler_self)
+
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                # TCP RST 是时序现象，不能靠“是否收到响应”断言；直接监视
+                # 入口是否调用了请求体消费，才是稳定的回归检查。
+                with mock.patch.object(handler_cls, "_consume_body", spy_consume):
+                    for _ in range(5):
+                        request = urllib.request.Request(
+                            base + "/api/nope", data=b"x" * 65536, method="POST",
+                            headers={"Content-Type": "application/json", "Origin": base},
+                        )
+                        with self.assertRaises(urllib.error.HTTPError) as ctx:
+                            urllib.request.urlopen(request, timeout=10)
+                        self.assertEqual(ctx.exception.code, 404)
+                self.assertEqual(len(calls), 5, "每个 POST 都必须在路由前消费请求体")
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_backups_work_without_steam(self):
+        """backups 只读备份目录，不应因探测不到 Steam 而失败。"""
+        import cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "backups"
+            root.mkdir()
+            with mock.patch.object(cli, "detect_steam_dir", return_value=(None, "")):
+                stream = io.StringIO()
+                with contextlib.redirect_stdout(stream):
+                    code = main([
+                        "--config-dir", str(Path(tmp) / "cfg"),
+                        "--backup-root", str(root), "backups",
+                    ])
+            self.assertEqual(code, 0)
+            self.assertIn("没有可用备份", stream.getvalue())
+
+    def test_unknown_option_is_usage_error(self):
+        """CLI 用法错误应返回退出码 2，而不是 Python traceback。"""
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
+            code = main(["--nope"])
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", stream.getvalue())
+
+    def test_launcher_settings_guard(self):
+        import run as rd
+
+        for bad in ("8800", -1, 0, 70000, True):
+            with self.subTest(port=bad):
+                self.assertNotIn("port", rd.sanitize_settings({"port": bad}))
+        self.assertEqual(rd.sanitize_settings({"port": 8800})["port"], 8800)
+        self.assertNotIn("steam_dir", rd.sanitize_settings({"steam_dir": 123}))
+        self.assertEqual(
+            rd.sanitize_settings({"steam_dir": "D:/Steam"})["steam_dir"], "D:/Steam"
+        )
+
+    def test_main_guard_is_last(self):
+        """__main__ 块必须在最后一个测试类之后，否则直接运行会漏测后续用例。"""
+        text = (ROOT / "tests" / "test_suite.py").read_text(encoding="utf-8")
+        # 排除本测试里的字符串字面量，只看被测代码部分
+        tested = text[:text.index("class Review20261204Tests")]
+        self.assertEqual(tested.count('if __name__ == "__main__":'), 0)
+        self.assertGreater(
+            text.rfind('if __name__ == "__main__":'),
+            text.rfind("class GamedbDownloadTests"),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
