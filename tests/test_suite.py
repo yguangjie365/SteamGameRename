@@ -1536,7 +1536,12 @@ class ShardCacheTests(unittest.TestCase):
         before = path.stat()
         first = mapping._load_shard(path)
         try:
-            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000))
+            # +5 秒而非 +1ms：virtiofs / FAT 等文件系统 mtime 分辨率可粗至 2 秒，
+            # +1ms 会被截断成同一个 st_mtime_ns，让测试假失败。
+            bumped = before.st_mtime_ns + 5_000_000_000
+            os.utime(path, ns=(before.st_atime_ns, bumped))
+            if path.stat().st_mtime_ns == before.st_mtime_ns:
+                self.skipTest("文件系统未反映 utime 变更，无法测试 mtime 失效")
             second = mapping._load_shard(path)
             self.assertIsNot(first, second, "mtime 变化后必须重新解析，绝不能返回过期树")
         finally:
