@@ -63,14 +63,22 @@ class SteamGuard:
         self._lock = write_lock
         self._interval = max(5.0, float(interval))
         self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
         self._was_running: bool | None = None
         self.last_result = "尚未运行"
 
     def start(self) -> None:
-        threading.Thread(target=self._loop, name="steam-guard", daemon=True).start()
+        # 保存线程对象，stop() 才能等待在途补写结束（多分片写入不是单事务）
+        self._thread = threading.Thread(
+            target=self._loop, name="steam-guard", daemon=True
+        )
+        self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self, timeout: float = 60.0) -> None:
         self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+            self._thread = None
 
     def sync_once(self) -> int:
         """Rewrite approved-but-missing entries. Returns changed shard count."""

@@ -3183,5 +3183,114 @@ class Review20261204RerunTests(unittest.TestCase):
         conn.close.assert_called_once()
 
 
+class Review20261207Tests(unittest.TestCase):
+    """2026-12-07 全量审查的 6 项回归测试。"""
+
+    def test_guard_stop_waits_for_inflight_sync(self):
+        import run as rd
+
+        started = threading.Event()
+        release = threading.Event()
+
+        guard = rd.SteamGuard(".", ".", ".", threading.Lock(), interval=3600)
+        original_sync = guard.sync_once
+
+        def blocked_sync():
+            started.set()
+            release.wait(5)
+
+        guard.sync_once = blocked_sync
+        try:
+            with mock.patch("backup.steam_running", return_value=False):
+                guard.start()
+                self.assertTrue(started.wait(2))
+                worker = guard._thread
+                self.assertIsNotNone(worker)
+                threading.Thread(target=release.set, daemon=True).start()
+                guard.stop(timeout=5)
+                self.assertFalse(
+                    worker.is_alive(), "stop 返回后补写线程必须已结束"
+                )
+        finally:
+            release.set()
+            guard.sync_once = original_sync
+
+    def test_run_gui_waits_for_write_lock_on_exit(self):
+        import gui
+
+        text = Path(gui.__file__).read_text(encoding="utf-8")
+        # 退出时必须通过写锁屏障等待在途写入（写入端点都持有该锁）
+        self.assertIn("with write_lock:", text)
+        self.assertLess(
+            text.index("server.server_close()"), text.index("with write_lock:")
+        )
+
+    def test_db_connect_repairs_partial_schema(self):
+        import db as dbmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "localgamedb.db"
+            conn = sqlite3.connect(path)
+            conn.execute(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            conn.execute("INSERT INTO meta VALUES('marker','keep-me')")
+            conn.commit()
+            conn.close()
+
+            conn = dbmod.connect(path)
+            try:
+                tables = {
+                    row[0] for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+                self.assertIn("ledger", tables)
+                self.assertEqual(dbmod._get_meta(conn, "marker"), "keep-me")
+                dbmod.read_ledger(conn)  # 不得再抛 no such table
+            finally:
+                conn.close()
+
+    def test_source_signature_tracks_gamedb_wal(self):
+        import gui
+
+        with tempfile.TemporaryDirectory() as tmp:
+            appinfo = Path(tmp) / "APPInfo"
+            appinfo.mkdir()
+            cfg = Path(tmp) / "config"
+            cfg.mkdir()
+            (cfg / "gamedb.db").write_bytes(b"main-db")
+            (cfg / "gamedb.db-wal").write_bytes(b"wal-1")
+            sig1 = gui._source_signature(appinfo, cfg)
+            (cfg / "gamedb.db-wal").write_bytes(b"wal-2-changed")
+            sig2 = gui._source_signature(appinfo, cfg)
+            self.assertNotEqual(sig1, sig2, "WAL 内容变化必须触发缓存签名变化")
+
+    def test_build_gamedb_rejects_bool_appid(self):
+        import json
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "build_gamedb_mod", ROOT / "tools" / "build_gamedb.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "games.json"
+            path.write_text(json.dumps([
+                {"appid": True, "name": "错误记录"},
+                {"appid": 440, "name": "  Team Fortress 2  "},
+            ]), encoding="utf-8")
+            self.assertEqual(mod.load_records(path), [(440, "Team Fortress 2")])
+
+    def test_db_docstring_names_localgamedb_as_source(self):
+        import db as dbmod
+
+        doc = dbmod.__doc__ or ""
+        self.assertIn("localgamedb.db", doc)
+        self.assertNotIn("`renamer.db` is authoritative", doc)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

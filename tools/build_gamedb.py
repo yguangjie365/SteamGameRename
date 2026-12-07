@@ -38,7 +38,9 @@ def load_records(path: Path) -> list[tuple[int, str]]:
         if not isinstance(item, dict):
             continue
         appid, name = item.get("appid"), item.get("name")
-        if isinstance(appid, int) and appid > 0 and isinstance(name, str) and name.strip():
+        # type() 而非 isinstance()：bool 是 int 子类，isinstance(True, int) 为真，
+        # 会把 appid=true 的错误记录写成 AppID 1。
+        if type(appid) is int and appid > 0 and isinstance(name, str) and name.strip():
             rows.append((appid, name.strip()))
     return rows
 

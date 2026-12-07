@@ -1,8 +1,10 @@
-"""SQLite source of truth for the ledger and dictionaries.
+"""SQLite ledger storage (v2.0.0).
 
-`renamer.db` is authoritative at runtime. Legacy JSON files are imported once,
-backed up under `migration-backups/`, and then ignored by normal reads. CSV
-files remain explicit import/export or override layers.
+`localgamedb.db` 是台账（审批结论 / 自定义名称 / 分片对应关系）唯一的运行时
+事实源；旧 `renamer.db` 仅在首次连接时经 backup API 无损迁移并留档
+`migration-backups/`，之后不再读取。游戏信息库 `gamedb.db` 是独立数据库，
+保存建议名与原名对照，运行时只读、词库更新时显式合并。CSV 不再参与建议名
+生成，仅用于用户显式导出（见 `game_names.write_shared_names_csv`）。
 """
 from __future__ import annotations
 
@@ -84,12 +86,16 @@ def connect(path: str | Path) -> sqlite3.Connection:
         # 否则连接会泄漏且用户只看到 SQLite 的英文原文。
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
-        # 只有库还没建表时才执行 schema：executescript 每次约 5ms，而 replan 会多次
-        # connect，热路径上这笔开销比它守护的东西还贵。
-        try:
-            conn.execute("SELECT 1 FROM meta LIMIT 1").fetchone()
-        except sqlite3.OperationalError:
-            conn.executescript(_SCHEMA)
+        # 只有表结构不完整时才执行 schema：executescript 每次约 5ms，而 replan
+        # 会多次 connect，热路径上这笔开销比它守护的东西还贵。
+        # 必须同时检查 meta 与 ledger——只查 meta 会把「初始化中断导致 meta
+        # 已建、ledger 未建」的半初始化库误判为健康库，直到读台账时才报错。
+        for table in ("meta", "ledger"):
+            try:
+                conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+            except sqlite3.OperationalError:
+                conn.executescript(_SCHEMA)   # CREATE TABLE IF NOT EXISTS，幂等
+                break
     except sqlite3.Error as exc:
         if conn is not None:
             try:

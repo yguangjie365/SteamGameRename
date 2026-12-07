@@ -48,6 +48,7 @@ def _source_signature(appinfo: Path, config_dir: Path) -> tuple:
     paths += [
         config_dir / name
         for name in ("names.json", "gamedb.db",
+                     "gamedb.db-wal", "gamedb.db-shm",
                      "localgamedb.db", "localgamedb.db-wal",
                      "localgamedb.db-shm")
     ]
@@ -614,6 +615,12 @@ def run_gui(steam_dir: str = r"D:\Steam", config_dir: Path = DEFAULT_CONFIG,
         pass
     finally:
         server.server_close()
+        if write_lock is not None:
+            # ThreadingHTTPServer 的请求线程默认 daemon，server_close 不会等它们。
+            # 所有写入端点都持有这把锁；拿到锁即表示在途写入已结束，
+            # 避免进程退出打断多分片 apply/restore 的整批替换与回滚。
+            with write_lock:
+                pass
 
 
 def main() -> None:
