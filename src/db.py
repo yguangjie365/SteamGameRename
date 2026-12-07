@@ -1,4 +1,4 @@
-"""SQLite ledger storage (v2.0.0).
+"""SQLite ledger storage (v2.0.1).
 
 `localgamedb.db` 是台账（审批结论 / 自定义名称 / 分片对应关系）唯一的运行时
 事实源；旧 `renamer.db` 仅在首次连接时经 backup API 无损迁移并留档
